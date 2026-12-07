@@ -247,8 +247,10 @@ struct DiscoverView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 260)
         } else if visibleWallpapers.isEmpty, let error = feed.errorMessage {
+            let responseError = feed.apiError == .invalidData || feed.apiError == .invalidResponse
             ContentUnavailableView {
-                Label("暂时没连上图库", systemImage: "wifi.exclamationmark")
+                Label(responseError ? "无法读取图库数据" : "暂时无法加载图库",
+                      systemImage: responseError ? "doc.badge.exclamationmark" : "exclamationmark.circle")
             } description: {
                 Text(error)
             } actions: {

@@ -9,6 +9,41 @@ private let replacementAPIKey = "QibiDummyKeyForOfflineTests0002"
 
 final class APIKeyTests: XCTestCase {
     @MainActor
+    func testLatestPeopleNSFWFeedsAndPaginatesWithStringPageSize() async throws {
+        // Reproduce the official authenticated response shape with synthetic rows only.
+        let first = try AuthFixture.searchData(AuthFixture.page(["aaaaaa"], purity: "nsfw", current: 1, last: 2),
+                                               perPageAsString: true)
+        let second = try AuthFixture.searchData(AuthFixture.page(["aaaaaa", "bbbbbb"], purity: "nsfw", current: 2, last: 2),
+                                                perPageAsString: true)
+        let pages = KeyTestBox<[String]>([])
+        let harness = AuthHTTPHarness { request in
+            let url = try XCTUnwrap(request.url)
+            let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            let page = try XCTUnwrap(items.first { $0.name == "page" }?.value)
+            pages.update { $0.append(page) }
+            XCTAssertEqual(url.path, "/api/v1/search")
+            XCTAssertEqual(items.first { $0.name == "categories" }?.value, "001")
+            XCTAssertEqual(items.first { $0.name == "purity" }?.value, "001")
+            XCTAssertEqual(items.first { $0.name == "sorting" }?.value, "date_added")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), offlineAPIKey)
+            XCTAssertFalse(items.contains { $0.name.lowercased() == "apikey" })
+            return (AuthFixture.response(request), page == "1" ? first : second)
+        }
+        let feed = FeedStore(api: harness.api)
+        await feed.reload(query: "", kind: .latest, filters: SearchFilters(category: .people, purity: .nsfw),
+                          access: APIAccess(apiKey: offlineAPIKey, allowsSensitive: true))
+        XCTAssertNil(feed.errorMessage)
+        XCTAssertEqual(feed.wallpapers.map(\.id), ["aaaaaa"])
+        XCTAssertTrue(feed.hasMore)
+        await feed.loadMore()
+        XCTAssertNil(feed.errorMessage)
+        XCTAssertEqual(feed.wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+        XCTAssertTrue(feed.wallpapers.allSatisfy { $0.purity == "nsfw" })
+        XCTAssertFalse(feed.hasMore)
+        XCTAssertEqual(pages.read(), ["1", "2"])
+    }
+
+    @MainActor
     func testDiagnosticsUsesOnlyPublicImageAndRedactsAllRequests() async throws {
         let requests = KeyTestBox<[URLRequest]>([])
         let images = KeyTestBox<[URL]>([])
@@ -586,9 +621,10 @@ private enum AuthFixture {
                    meta: PageMeta(currentPage: current, lastPage: last, total: max(ids.count, last * 24), seed: seed))
     }
 
-    static func searchData(_ page: SearchPage) throws -> Data {
+    static func searchData(_ page: SearchPage, perPageAsString: Bool = false) throws -> Data {
         var meta: [String: Any] = ["current_page": page.meta.currentPage, "last_page": page.meta.lastPage,
                                   "per_page": page.meta.perPage, "total": page.meta.total]
+        if perPageAsString { meta["per_page"] = String(page.meta.perPage) }
         if let seed = page.meta.seed { meta["seed"] = seed }
         let objects = try page.data.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
         return try JSONSerialization.data(withJSONObject: ["data": objects, "meta": meta])

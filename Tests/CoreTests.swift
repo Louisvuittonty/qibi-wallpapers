@@ -92,15 +92,26 @@ final class CoreTests: XCTestCase {
     }
 
     func testPageMetaUsesOfficialJSONKeys() throws {
-        let data = Data(#"{"data":[],"meta":{"current_page":1,"last_page":0,"per_page":24,"total":0,"seed":null}}"#.utf8)
-        let page = try JSONDecoder().decode(SearchPage.self, from: data)
-        XCTAssertEqual(page.meta.currentPage, 1)
-        XCTAssertEqual(page.meta.lastPage, 0)
-        XCTAssertEqual(page.meta.perPage, 24)
-        XCTAssertEqual(page.meta.total, 0)
-        XCTAssertNil(page.meta.seed)
+        for encodedSize in ["24", "\"24\""] {
+            let json = "{\"data\":[],\"meta\":{\"current_page\":1,\"last_page\":0,\"per_page\":\(encodedSize),\"total\":0,\"seed\":null}}"
+            let page = try JSONDecoder().decode(SearchPage.self, from: Data(json.utf8))
+            XCTAssertEqual(page.meta.currentPage, 1)
+            XCTAssertEqual(page.meta.lastPage, 0)
+            XCTAssertEqual(page.meta.perPage, 24)
+            XCTAssertEqual(page.meta.total, 0)
+            XCTAssertNil(page.meta.seed)
+        }
         let invalid = Data(#"{"current_page":0,"last_page":1,"per_page":24,"total":1}"#.utf8)
         XCTAssertThrowsError(try JSONDecoder().decode(PageMeta.self, from: invalid))
+    }
+
+    func testPageMetaRejectsInvalidPageSizeRepresentations() {
+        let invalid = ["null", "true", "0", "-2", "1.5", "[]", "{}", "\"\"", "\"0\"", "\"-24\"",
+                       "\"24.0\"", "\"+24\"", "\" 24\"", "\"9999999999999999999999999999999\""]
+        for value in invalid {
+            let text = "{\"current_page\":1,\"last_page\":1,\"per_page\":\(value),\"total\":24}"
+            XCTAssertThrowsError(try JSONDecoder().decode(PageMeta.self, from: Data(text.utf8)), value)
+        }
     }
 
     func testHTTPStatusOfflineAndTimeoutMapping() async throws {

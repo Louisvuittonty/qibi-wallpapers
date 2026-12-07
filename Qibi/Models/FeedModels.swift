@@ -125,7 +125,19 @@ struct PageMeta: Decodable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         currentPage = try values.decode(Int.self, forKey: .currentPage)
         lastPage = try values.decode(Int.self, forKey: .lastPage)
-        perPage = try values.decode(Int.self, forKey: .perPage)
+        if let number = try? values.decode(Int.self, forKey: .perPage) {
+            perPage = number
+        } else {
+            // Wallhaven sends a decimal string here for authenticated searches,
+            // and a JSON number for guest searches.
+            let text = try values.decode(String.self, forKey: .perPage)
+            guard !text.isEmpty, text.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let number = Int(text) else {
+                throw DecodingError.dataCorruptedError(forKey: .perPage, in: values,
+                                                       debugDescription: "每页数量必须为正整数。")
+            }
+            perPage = number
+        }
         total = try values.decode(Int.self, forKey: .total)
         seed = try values.decodeIfPresent(String.self, forKey: .seed)
         guard currentPage > 0, lastPage >= 0, perPage > 0, total >= 0,
