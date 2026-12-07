@@ -54,6 +54,7 @@ struct WallpaperDetailView: View {
         .environment(\.colorScheme, .dark)
         .navigationTitle("壁纸预览")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         // Let the iOS 26 navigation bar use its native Liquid Glass appearance.
         .toolbarColorScheme(.dark, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 8) {

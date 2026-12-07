@@ -24,10 +24,13 @@ private struct RootView: View {
     @State private var selectedTab: Int
     @State private var storageError: String?
     @State private var showsStorageError = false
+    @State private var showsSearch = false
 
     init() {
         #if DEBUG
-        _selectedTab = State(initialValue: ProcessInfo.processInfo.arguments.contains("--qibi-preview-settings") ? 2 : 0)
+        let args = ProcessInfo.processInfo.arguments
+        _selectedTab = State(initialValue: args.contains("--qibi-preview-settings") ? 3
+                             : args.contains("--qibi-preview-discover") ? 1 : 0)
         #else
         _selectedTab = State(initialValue: 0)
         #endif
@@ -35,17 +38,39 @@ private struct RootView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            NavigationStack { DiscoverView() }
+            NavigationStack {
+                HomeView().overlay(alignment: .bottom) { floatingDock }
+            }
+            .id(access.revision)
+            .tabItem { Label("首页", systemImage: "house.fill") }
+            .tag(0)
+            NavigationStack {
+                ThemedDiscoverView().overlay(alignment: .bottom) { floatingDock }
+            }
+            .id(access.revision)
+            .tabItem { Label("发现", systemImage: "sparkles") }
+            .tag(1)
+            NavigationStack {
+                FavoritesView().overlay(alignment: .bottom) { floatingDock }
+            }
+            .id(access.revision)
+            .tabItem { Label("收藏", systemImage: "heart.fill") }
+            .tag(2)
+            NavigationStack {
+                SettingsView().overlay(alignment: .bottom) { floatingDock }
+            }
+            .tabItem { Label("设置", systemImage: "gearshape.fill") }
+            .tag(3)
+        }
+        .toolbar(.hidden, for: .tabBar)
+        .sheet(isPresented: $showsSearch) {
+            NavigationStack { WallpaperSearchView() }
                 .id(access.revision)
-                .tabItem { Label("发现", systemImage: "square.grid.2x2") }
-                .tag(0)
-            NavigationStack { FavoritesView() }
-                .id(access.revision)
-                .tabItem { Label("收藏", systemImage: "heart") }
-                .tag(1)
-            NavigationStack { SettingsView() }
-                .tabItem { Label("设置", systemImage: "slider.horizontal.3") }
-                .tag(2)
+        }
+        .onAppear {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--qibi-preview-search") { showsSearch = true }
+            #endif
         }
         .overlay {
             if access.sensitiveEnabled && scenePhase != .active {
@@ -67,6 +92,16 @@ private struct RootView: View {
         } message: {
             Text(storageError ?? "暂时无法保存收藏，请检查设备存储空间。")
         }
+    }
+
+    // Attach the dock to each root, not the TabView: pushed detail/settings
+    // destinations then have no overlapping dock and keep their own controls.
+    private var floatingDock: some View {
+        FloatingNavigationBar(selection: $selectedTab) { showsSearch = true }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 6)
+            .frame(maxWidth: 660)
+            .frame(maxWidth: .infinity)
     }
 
     private func showStorageError(_ message: String?) {

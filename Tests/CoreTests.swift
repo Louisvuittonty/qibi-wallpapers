@@ -6,7 +6,7 @@ final class CoreTests: XCTestCase {
     func testSearchURLUsesDocumentedSFWFiltersAndEscapesQuery() throws {
         let query = "+山水 +forest &purity=111 #雪"
         let filters = SearchFilters(category: .anime, minimum: .phoneHD, ratio: .portrait)
-        let url = try WallhavenAPI.buildSearchURL(query: "  \(query)  ", kind: .popular,
+        let url = try WallhavenAPI.buildSearchURL(query: "  \(query)  ", kind: .toplist,
                                                    filters: filters, page: 2, seed: "abc123")
         let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
         let values = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
@@ -21,7 +21,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(values["sorting"], "toplist")
         XCTAssertEqual(values["topRange"], "1M")
         XCTAssertEqual(values["atleast"], "1080x1920")
-        XCTAssertEqual(values["ratios"], "9x16")
+        XCTAssertEqual(values["ratios"], "portrait")
         XCTAssertEqual(values["page"], "2")
         XCTAssertNil(values["seed"])
         XCTAssertNil(values["apikey"])
@@ -38,7 +38,7 @@ final class CoreTests: XCTestCase {
         XCTAssertThrowsError(try WallhavenAPI.buildSearchURL(query: "", kind: .random, filters: SearchFilters(), seed: "bad&seed"))
         XCTAssertFalse(SearchFilters().isActive)
         XCTAssertTrue(SearchFilters(category: .people).isActive)
-        XCTAssertEqual(WallpaperCategory.allCases.map(\.apiValue), ["111", "100", "010", "001"])
+        XCTAssertEqual(WallpaperCategory.allCases.map(\.apiValue), ["111", "100", "010", "001", "110", "101", "011"])
     }
 
     func testWallpaperDecodesSnakeCaseDefaultsAndRoundTrips() throws {

@@ -14,7 +14,7 @@ done
 mkdir -p logs dist build
 LOG="$ROOT/logs"
 DERIVED="$ROOT/build/unsigned"
-IPA="$ROOT/dist/Qibi_1.2.1_unsigned.ipa"
+IPA="$ROOT/dist/Qibi_1.3.0_unsigned.ipa"
 rm -f "$IPA" "$IPA.sha256"
 STAGING=""
 cleanup() { if [[ -n "$STAGING" ]]; then rm -rf "$STAGING"; fi; }
@@ -61,10 +61,10 @@ PY
 STAGING="$(mktemp -d "${TMPDIR:-/tmp}/qibi-unsigned.XXXXXX")"
 mkdir -p "$STAGING/Payload"
 ditto --norsrc --noextattr --noqtn "$APP" "$STAGING/Payload/Qibi.app"
-PACKAGE="$STAGING/Qibi_1.2.1_unsigned.ipa"
+PACKAGE="$STAGING/Qibi_1.3.0_unsigned.ipa"
 (cd "$STAGING" && ditto -c -k --norsrc --noextattr --noqtn --keepParent Payload "$PACKAGE")
 python3 scripts/verify_ipa.py "$PACKAGE" | tee "$LOG/verify-ipa.log"
 mv "$PACKAGE" "$IPA"
-(cd "$ROOT/dist" && shasum -a 256 Qibi_1.2.1_unsigned.ipa > Qibi_1.2.1_unsigned.ipa.sha256
- shasum -a 256 -c Qibi_1.2.1_unsigned.ipa.sha256) | tee "$LOG/sha256.log"
+(cd "$ROOT/dist" && shasum -a 256 Qibi_1.3.0_unsigned.ipa > Qibi_1.3.0_unsigned.ipa.sha256
+ shasum -a 256 -c Qibi_1.3.0_unsigned.ipa.sha256) | tee "$LOG/sha256.log"
 echo "Created $IPA (unsigned; must be legitimately signed before device installation)"

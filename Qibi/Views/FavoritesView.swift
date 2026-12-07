@@ -56,7 +56,8 @@ struct FavoritesView: View {
                         }
                     }
                     .padding(18)
-                    .frame(maxWidth: 1100)
+                    .padding(.bottom, 100)
+                    .frame(maxWidth: 1400)
                     .frame(maxWidth: .infinity)
                 }
                 .searchable(text: $search, prompt: "搜索编号、分辨率或已有标签")

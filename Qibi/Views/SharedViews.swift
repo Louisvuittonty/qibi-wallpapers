@@ -1,10 +1,11 @@
 import SwiftUI
+import UIKit
 
 // Original visual identity. No images or artwork are bundled from Wallhaven.
 enum QibiTheme {
     static let accent = Color("AccentColor")
     static let mint = Color(red: 0.69, green: 0.87, blue: 0.79)
-    static let canvas = Color(uiColor: .systemGroupedBackground)
+    static let canvas = Color(uiColor: .systemBackground)
     static let surface = Color(uiColor: .secondarySystemGroupedBackground)
 }
 
@@ -66,17 +67,10 @@ struct QibiGlassControls<Content: View>: View {
 }
 
 struct QibiCanvas: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            QibiTheme.canvas
-            if !reduceTransparency {
-                RadialGradient(colors: [QibiTheme.mint.opacity(0.24), .clear],
-                               center: .topLeading, startRadius: 12, endRadius: 500)
-            }
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
+        QibiTheme.canvas
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }
 
@@ -133,26 +127,72 @@ struct WallpaperGrid: View {
     let wallpapers: [Wallpaper]
     @EnvironmentObject private var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
+    @State private var containerWidth: CGFloat = 0
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 152, maximum: 240), spacing: 14)], spacing: 18) {
-            ForEach(wallpapers.filter { access.snapshot.canView($0) }) { wallpaper in
-                NavigationLink {
-                    WallpaperDetailView(wallpaper: wallpaper)
-                } label: {
-                    WallpaperCard(wallpaper: wallpaper, isFavorite: favorites.contains(wallpaper))
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button {
-                        favorites.toggle(wallpaper, access: access.snapshot)
-                    } label: {
-                        Label(favorites.contains(wallpaper) ? "取消收藏" : "加入收藏",
-                              systemImage: favorites.contains(wallpaper) ? "heart.slash" : "heart")
+        // Fail closed BEFORE planning or creating RemoteImage views, including on revocation.
+        let visible = wallpapers.filter { access.snapshot.canView($0) }
+        let items = visible.map {
+            MasonryLayout.Item(id: $0.id,
+                               aspectRatio: MasonryLayout.aspectRatio(width: $0.dimensionX,
+                                                                      height: $0.dimensionY))
+        }
+        let plan = MasonryLayout.plan(
+            items: items, containerWidth: Double(containerWidth),
+            columnCount: MasonryLayout.columnCount(containerWidth: Double(containerWidth),
+                                                   isTablet: UIDevice.current.userInterfaceIdiom == .pad)
+        )
+
+        Group {
+            if containerWidth > 0, !visible.isEmpty {
+                HStack(alignment: .top, spacing: CGFloat(plan.spacing)) {
+                    ForEach(plan.columns.indices, id: \.self) { column in
+                        LazyVStack(spacing: CGFloat(plan.spacing)) {
+                            ForEach(plan.columns[column]) { placement in
+                                wallpaperLink(visible[placement.index], placement: placement)
+                                    .accessibilitySortPriority(Double(visible.count - placement.index))
+                            }
+                        }
+                        .frame(width: CGFloat(plan.columnWidth),
+                               height: CGFloat(plan.columnHeights[column]), alignment: .top)
                     }
-                    ShareLink(item: wallpaper.url) { Label("分享原站链接", systemImage: "square.and.arrow.up") }
                 }
+                // The scroll view knows the exact total height, not a lazy estimate.
+                .frame(height: CGFloat(plan.height), alignment: .top)
+            } else {
+                Color.clear.frame(height: 0)
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .onChange(of: geometry.size.width, initial: true) { _, width in
+                        guard width.isFinite, width > 0, containerWidth != width else { return }
+                        containerWidth = width
+                    }
+            }
+        }
+    }
+
+    private func wallpaperLink(_ wallpaper: Wallpaper,
+                               placement: MasonryLayout.Placement) -> some View {
+        NavigationLink {
+            WallpaperDetailView(wallpaper: wallpaper)
+        } label: {
+            WallpaperCard(wallpaper: wallpaper, isFavorite: favorites.contains(wallpaper))
+                .frame(width: CGFloat(placement.width), height: CGFloat(placement.height))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("wallpaper.\(wallpaper.id)")
+        .contextMenu {
+            Button {
+                favorites.toggle(wallpaper, access: access.snapshot)
+            } label: {
+                Label(favorites.contains(wallpaper) ? "取消收藏" : "加入收藏",
+                      systemImage: favorites.contains(wallpaper) ? "heart.slash" : "heart")
+            }
+            ShareLink(item: wallpaper.url) { Label("分享原站链接", systemImage: "square.and.arrow.up") }
         }
     }
 }
@@ -160,25 +200,21 @@ struct WallpaperGrid: View {
 private struct WallpaperCard: View {
     let wallpaper: Wallpaper
     let isFavorite: Bool
+    private let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            GeometryReader { geometry in
-                RemoteImage(url: wallpaper.thumbs.large, maxPixel: 800)
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
-            }
-            .aspectRatio(cardRatio, contentMode: .fit)
-            .background(QibiTheme.accent.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 18))
+        RemoteImage(url: wallpaper.thumbs.large, maxPixel: 800)
+            .background(Color.secondary.opacity(0.08))
+            .clipShape(shape)
             .overlay(alignment: .topTrailing) {
                 if isFavorite {
                     Image(systemName: "heart.fill")
-                        .font(.caption.bold())
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white)
-                        .padding(8)
-                        .background(.black.opacity(0.35), in: Circle())
-                        .padding(9)
+                        .frame(width: 22, height: 22)
+                        .background(.black.opacity(0.52), in: Circle())
+                        .padding(6)
+                        .accessibilityHidden(true)
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -186,32 +222,25 @@ private struct WallpaperCard: View {
                     Text(wallpaper.purity.lowercased() == "nsfw" ? "NSFW" : "Sketchy")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
                         .background(.black.opacity(0.72), in: Capsule())
-                        .padding(9)
+                        .padding(6)
+                        .accessibilityHidden(true)
                 }
             }
-            HStack(alignment: .firstTextBaseline) {
-                Text(wallpaper.resolution.replacingOccurrences(of: "x", with: " × "))
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Spacer(minLength: 2)
-                Text(categoryTitle)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 3)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(categoryTitle)壁纸，\(wallpaper.resolution)\(isFavorite ? "，已收藏" : "")")
-        .accessibilityHint("轻点查看大图和下载")
+            .contentShape(shape)
+            .privacySensitive(!wallpaper.isSFW)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(categoryTitle)壁纸，\(wallpaper.resolution)\(purityDescription)\(isFavorite ? "，已收藏" : "")")
+            .accessibilityHint("轻点查看大图和下载，长按收藏或分享")
     }
 
-    private var cardRatio: CGFloat { 0.82 }
+    private var purityDescription: String {
+        guard !wallpaper.isSFW else { return "" }
+        return wallpaper.purity.lowercased() == "nsfw" ? "，成人内容 NSFW" : "，敏感内容 Sketchy"
+    }
+
     private var categoryTitle: String {
         switch wallpaper.category {
         case "anime": return "动漫"

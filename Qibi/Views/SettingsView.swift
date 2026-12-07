@@ -8,7 +8,7 @@ struct SettingsView: View {
     @State private var confirmsClear = false
 
     private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
     }
 
     var body: some View {
@@ -100,6 +100,7 @@ struct SettingsView: View {
             }
             }
             .padding(18)
+            .padding(.bottom, 100)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
@@ -134,8 +135,8 @@ private struct HelpView: View {
     var body: some View {
         List {
             Section("如何搜索") {
-                Text("原站主要使用英文标签。可以直接搜索 nature、minimalism、city 等词，或点击发现页的中文快捷主题。搜索框也支持原站的查询语法，例如 +nature -people。")
-                Text("热门显示近一个月排行榜。随机列表翻页会保持同一个随机种子，点“换一批”或下拉刷新会开启新一轮。")
+                Text("原站主要使用英文标签。点击底部独立搜索按钮输入 nature、minimalism、city 等词，或在发现页选择中文主题。搜索也支持原站语法，例如 +nature -people。")
+                Text("热门使用原站 hot 排序；排行榜可选择近 1 天至近 1 年的七个范围。随机翻页保持同一个种子，下拉刷新会开启新一轮。")
             }
             Section("如何下载和设为壁纸") {
                 Text("打开壁纸后点“保存原图”，首次使用时允许添加照片。只申请向相册添加图片的权限，不读取你的照片库。单张原图限制为 50 MiB，以避免异常下载。")
@@ -143,7 +144,7 @@ private struct HelpView: View {
                 Text("预览图会按屏幕缩小以节省内存；保存到相册的是原站提供的原图。")
             }
             Section("网络与访问限制") {
-                Text("默认访客浏览 SFW，不发送 API Key。成年用户可在「设置 → API Key 与内容」保存并验证自己的 Wallhaven 密钥，主动确认允许敏感内容后选择所需分级。本机会记住授权选择与发现页筛选；重新启动会自动恢复并复核，授权不可用时仅显示 SFW，不需要手动重新开启。本应用不会绕过原站权限。")
+                Text("默认访客浏览 SFW，不发送 API Key。成年用户可在「设置 → API Key 与内容」保存并验证自己的 Wallhaven 密钥，主动确认允许敏感内容后选择所需分级。本机会记住授权选择与首页筛选；重新启动会自动恢复并复核，授权不可用时仅显示 SFW，不需要手动重新开启。本应用不会绕过原站权限。")
                 Text("网络、原站维护或限流可能影响加载。官方 API 当前限额为每分钟 45 次；收到提示后请稍后重试。关闭敏感访问后，相关收藏会隐藏但不会被删除。")
                 Text("收藏记录在本机，即使断网也能查看允许显示的列表，但图片并不保证离线可用。")
             }

@@ -101,11 +101,11 @@ actor WallhavenAPI: WallhavenServing {
         var items = [URLQueryItem(name: "categories", value: filters.category.apiValue),
                      URLQueryItem(name: "purity", value: filters.purity.apiValue),
                      URLQueryItem(name: "sorting", value: kind.apiValue),
-                     URLQueryItem(name: "order", value: "desc"),
+                     URLQueryItem(name: "order", value: kind == .random ? "desc" : filters.order.rawValue),
                      URLQueryItem(name: "page", value: String(page))]
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
-        if kind == .popular { items.append(URLQueryItem(name: "topRange", value: "1M")) }
+        if kind == .toplist { items.append(URLQueryItem(name: "topRange", value: filters.topRange.rawValue)) }
         if let minimum = filters.minimum.apiValue { items.append(URLQueryItem(name: "atleast", value: minimum)) }
         if let ratio = filters.ratio.apiValue { items.append(URLQueryItem(name: "ratios", value: ratio)) }
         if kind == .random, let seed {
@@ -204,7 +204,7 @@ actor WallhavenAPI: WallhavenServing {
         try Task.checkCancellation()
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Qibi/1.2.1 (Unofficial Wallhaven client)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Qibi/1.3.0 (Unofficial Wallhaven client)", forHTTPHeaderField: "User-Agent")
         if let key { request.setValue(key, forHTTPHeaderField: "X-API-Key") }
         do {
             // A task delegate also enforces this rule on injected sessions used by tests.

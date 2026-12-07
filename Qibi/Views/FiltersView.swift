@@ -2,126 +2,330 @@ import SwiftUI
 
 struct FiltersView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @EnvironmentObject private var access: AccessStore
     @State private var draft: SearchFilters
+    @State private var showsAdvanced: Bool
     private let apply: (SearchFilters) -> Void
+    private let categories: [WallpaperCategory] = [.general, .anime, .people]
+    private let orientations: [AspectRatioFilter] = [.any, .landscape, .portrait]
 
     init(filters: SearchFilters, apply: @escaping (SearchFilters) -> Void) {
         _draft = State(initialValue: filters)
+        _showsAdvanced = State(initialValue: filters.minimum != .any
+                               || filters.ratio == .square || filters.ratio == .ultrawide)
         self.apply = apply
     }
 
+    // Display the effective authorization without destroying the user's remembered intent.
     private var displayedPurity: PurityFilter {
         access.snapshot.canAccessSensitive ? draft.purity : .sfw
     }
 
+    private var availablePurities: [PurityFilter] {
+        PurityFilter.allCases.filter { !$0.requiresSensitiveAccess || access.snapshot.canAccessSensitive }
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    QibiGlassSection("内容分类") {
-                        Picker("分类", selection: $draft.category) {
-                            ForEach(WallpaperCategory.allCases) { category in
-                                Text(category.title).tag(category)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("filters.category")
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 26) {
+                        orientationSection
+                        categorySection
+                        puritySection
+                        advancedSection
+                        resetSection
                     }
-                    QibiGlassSection("适合你的屏幕", footer: "比例和分辨率会同时生效。最低分辨率按宽 × 高匹配；查找竖屏壁纸时，建议选择竖屏比例与手机分辨率，或不限分辨率。") {
-                        Picker("画面比例", selection: $draft.ratio) {
-                            ForEach(AspectRatioFilter.allCases) { ratio in
-                                Text(ratio.title).tag(ratio)
-                            }
-                        }
-                        .accessibilityIdentifier("filters.ratio")
-                        Divider()
-                        Picker("最低分辨率", selection: $draft.minimum) {
-                            ForEach(MinimumResolution.allCases) { resolution in
-                                Text(resolution.title).tag(resolution)
-                            }
-                        }
-                        .accessibilityIdentifier("filters.minimum")
-                    }
-                    QibiGlassSection("内容级别", footer: purityFooter) {
-                        ForEach(PurityFilter.allCases.filter {
-                            !$0.requiresSensitiveAccess || access.snapshot.canAccessSensitive
-                        }) { purity in
-                            Button {
-                                // Only an explicit selection (or reset) changes remembered intent.
-                                draft.purity = purity
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Text(purity.title)
-                                        .foregroundStyle(.primary)
-                                        .multilineTextAlignment(.leading)
-                                    Spacer(minLength: 8)
-                                    Image(systemName: displayedPurity == purity ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(displayedPurity == purity ? QibiTheme.accent : .secondary)
-                                }
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(displayedPurity == purity ? .isSelected : [])
-                            .accessibilityIdentifier("filters.purity.\(purity.rawValue)")
-                        }
-                        if !access.snapshot.canAccessSensitive {
-                            Divider()
-                            Label("当前仅允许 SFW", systemImage: "lock.shield")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            if draft.purity.requiresSensitiveAccess {
-                                Text("已记住：\(draft.purity.title)。授权恢复前不会请求或展示这一分级；仅调整其他筛选不会清除记忆。")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityIdentifier("filters.pendingPurity")
-                            }
-                        }
-                    }
-                    QibiGlassSection("本机筛选记忆", footer: "热门排序展示最近一个月的排行榜。原站权限、内容分级与请求限制仍然适用。") {
-                        Label("自动记住上次应用的筛选", systemImage: "checkmark.circle")
-                            .font(.subheadline)
-                        Text("重新打开应用无需重复选择。这里保存的只是筛选偏好，不是 API key，也不能替代内容授权。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        Divider()
-                        Button("恢复默认筛选") { draft = SearchFilters() }
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .accessibilityIdentifier("filters.reset")
-                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(18)
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
+                .scrollIndicators(.hidden)
             }
-            .background { QibiCanvas() }
-            .pickerStyle(.menu)
-            .navigationTitle("筛选壁纸")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        .accessibilityIdentifier("filters.cancel")
+            .background {
+                if reduceTransparency { QibiTheme.canvas }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+        .tint(.blue)
+        .presentationDetents([.height(560), .large])
+        .presentationCornerRadius(32)
+        .presentationBackground(.regularMaterial)
+        .presentationDragIndicator(.visible)
+    }
+
+    private var header: some View {
+        ZStack {
+            Text("筛选")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .background(Color.primary.opacity(0.09), in: Circle())
+                        .contentShape(Circle())
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("应用") {
-                        // Authorization is enforced by DiscoverView's effective filter and
-                        // APIAccess snapshot, not by destroying the saved preference here.
-                        apply(draft)
-                        dismiss()
+                .accessibilityLabel("取消筛选")
+                .accessibilityHint("关闭面板，不应用本次修改")
+                .accessibilityIdentifier("filters.cancel")
+                Spacer()
+                Button {
+                    // Only this explicit confirmation applies the local draft.
+                    apply(draft)
+                    dismiss()
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.blue, in: Circle())
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("应用筛选")
+                .accessibilityIdentifier("filters.apply")
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+    }
+
+    private var orientationSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeading("方向")
+            HStack(spacing: 5) {
+                ForEach(orientations) { ratio in
+                    let selected = draft.ratio == ratio
+                    Button { draft.ratio = ratio } label: {
+                        VStack(spacing: 10) {
+                            Image(systemName: orientationSymbol(ratio))
+                                .font(.system(size: 26, weight: .regular))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 44)
+                                .background(selected ? Color.primary.opacity(0.16) : Color.clear,
+                                            in: Capsule())
+                            Text(orientationTitle(ratio))
+                                .font(.subheadline.weight(.semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, minHeight: 80)
+                        .padding(.vertical, 4)
+                        .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
                     }
-                    .fontWeight(.semibold)
-                    .accessibilityIdentifier("filters.apply")
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(orientationTitle(ratio))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("filters.ratio.\(ratio.rawValue)")
                 }
+            }
+            .padding(.horizontal, 5)
+            .background(alignment: .top) {
+                Capsule().fill(Color.primary.opacity(0.05)).frame(height: 52)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("filters.ratio")
+
+            if !orientations.contains(draft.ratio) {
+                Text("已选：\(draft.ratio.title)，可在高级筛选中调整。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("filters.ratio.custom")
             }
         }
-        .presentationDragIndicator(.visible)
+    }
+
+    private var categorySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeading("类型")
+            grouped {
+                ForEach(categories) { category in
+                    Toggle(category.title, isOn: Binding(
+                        get: { draft.category.includes(category) },
+                        set: { selected in
+                            if selected != draft.category.includes(category) {
+                                // The model refuses to turn off the last enabled category.
+                                draft.category = draft.category.toggling(category)
+                            }
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .tint(.green)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .frame(minHeight: 52)
+                    .accessibilityHint("可组合选择，至少保留一种类型")
+                    .accessibilityIdentifier("filters.category.\(category.rawValue)")
+                    if category != .people { Divider().padding(.horizontal, 16) }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("filters.category")
+        }
+    }
+
+    private var puritySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeading("内容分级")
+            grouped {
+                ForEach(availablePurities) { purity in
+                    Button { draft.purity = purity } label: {
+                        HStack(spacing: 12) {
+                            Text(purity.title)
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            Image(systemName: displayedPurity == purity ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(displayedPurity == purity ? Color.blue : Color.secondary)
+                                .font(.title3)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 13)
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(displayedPurity == purity ? .isSelected : [])
+                    .accessibilityIdentifier("filters.purity.\(purity.rawValue)")
+                    if purity != availablePurities.last { Divider().padding(.horizontal, 16) }
+                }
+            }
+
+            if !access.snapshot.canAccessSensitive {
+                Label("当前仅允许 SFW", systemImage: "lock.shield")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if draft.purity.requiresSensitiveAccess {
+                    Text("已记住：\(draft.purity.title)。授权恢复前不会请求或展示这一分级；仅调整其他筛选不会清除记忆。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("filters.pendingPurity")
+                }
+                NavigationLink {
+                    APIKeySettingsView()
+                        .toolbar(.visible, for: .navigationBar)
+                } label: {
+                    HStack(spacing: 8) {
+                        Label("API Key 与内容设置", systemImage: "key")
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                }
+                .accessibilityHint("保存并验证密钥后，仍需主动确认内容授权")
+                .accessibilityIdentifier("filters.apiKey")
+            }
+            Text(purityFooter)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var advancedSection: some View {
+        DisclosureGroup(isExpanded: $showsAdvanced) {
+            VStack(alignment: .leading, spacing: 16) {
+                Divider()
+                Picker("最低分辨率", selection: $draft.minimum) {
+                    ForEach(MinimumResolution.allCases) { resolution in
+                        Text(resolution.title).tag(resolution)
+                    }
+                }
+                .accessibilityIdentifier("filters.minimum")
+                Picker("比例与其他格式", selection: $draft.ratio) {
+                    ForEach(AspectRatioFilter.allCases) { ratio in
+                        Text(ratio.title).tag(ratio)
+                    }
+                }
+                .accessibilityIdentifier("filters.ratio.advanced")
+                Text("比例与最低分辨率同时生效。最低分辨率按宽 × 高匹配；竖向壁纸建议搭配手机分辨率，或选择不限分辨率。方形、超宽等额外比例仍可在这里选择。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.subheadline)
+            .pickerStyle(.menu)
+            .padding(.top, 8)
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("高级筛选").font(.headline).foregroundStyle(.primary)
+                Text("分辨率与更多比例")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .background(Color.primary.opacity(0.05),
+                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityIdentifier("filters.advanced")
+    }
+
+    private var resetSection: some View {
+        VStack(spacing: 8) {
+            Button("恢复默认筛选") {
+                let defaults = SearchFilters()
+                // Reset ONLY filter fields. Home's topRange/order remain untouched.
+                draft.category = defaults.category
+                draft.minimum = defaults.minimum
+                draft.ratio = defaults.ratio
+                draft.purity = defaults.purity
+                showsAdvanced = false
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .accessibilityIdentifier("filters.reset")
+            Text("应用后自动记住筛选；恢复默认不会更改首页排序。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func grouped<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .background(Color.primary.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.title3.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func orientationTitle(_ ratio: AspectRatioFilter) -> String {
+        switch ratio {
+        case .landscape: return "横向"
+        case .portrait: return "纵向"
+        default: return "全部"
+        }
+    }
+
+    private func orientationSymbol(_ ratio: AspectRatioFilter) -> String {
+        switch ratio {
+        case .landscape: return "rectangle"
+        case .portrait: return "rectangle.portrait"
+        default: return "ipad.and.iphone"
+        }
     }
 
     private var purityFooter: String {
         access.snapshot.canAccessSensitive
-            ? "内容分级由 Wallhaven 提供；应用后将记住选择，不使用账号默认分级。"
-            : "首次使用请到“设置 → API Key 与内容”保存并验证自己的密钥，再确认允许敏感内容。已确认的本机选择会自动恢复并复核；授权不可用时仍只显示 SFW。"
+            ? "内容分级由 Wallhaven 提供。保留所有分级组合偏好；应用后记住选择，不使用账号默认分级。"
+            : "敏感内容须验证自己的密钥并主动确认授权。进入设置或验证密钥不会自动开启授权；授权不可用时始终仅展示 SFW。"
     }
 }

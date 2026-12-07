@@ -109,7 +109,7 @@ final class APIKeyTests: XCTestCase {
         try await harness.api.validateAPIKey(offlineAPIKey)
     }
     func testPurityFiltersAreExplicitAndRejectUnknownMetadata() {
-        XCTAssertEqual(PurityFilter.allCases.map(\.apiValue), ["100", "110", "001", "111"])
+        XCTAssertEqual(PurityFilter.allCases.map(\.apiValue), ["100", "010", "110", "001", "111"])
         XCTAssertEqual(SearchFilters().purity, .sfw)
         XCTAssertFalse(SearchFilters().isActive)
         for filter in PurityFilter.allCases {

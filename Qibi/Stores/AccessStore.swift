@@ -150,7 +150,7 @@ final class AccessStore: ObservableObject {
         authorizationNotice = nil
         revision = UUID()
         message = enabled
-            ? "已记住此密钥的敏感内容授权；仍需在发现页筛选中主动选择，且须遵守当地法律与原站权限。"
+            ? "已记住此密钥的敏感内容授权；仍需在首页筛选中主动选择，且须遵守当地法律与原站权限。"
             : "敏感内容访问已关闭，后续启动也将保持关闭。"
     }
 

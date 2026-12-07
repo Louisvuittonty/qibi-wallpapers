@@ -22,13 +22,19 @@ sim('status_bar', udid, 'override', '--time', '9:41', '--dataNetwork', 'wifi',
 for name, appearance, args in [
     ('settings-light', 'light', ['--qibi-preview-settings']),
     ('settings-dark', 'dark', ['--qibi-preview-settings']),
-    ('discover-light', 'light', []),
+    ('home-light', 'light', ['--qibi-preview-home']),
+    ('home-dark', 'dark', ['--qibi-preview-home']),
+    ('home-toplist-dark', 'dark', ['--qibi-preview-toplist']),
+    ('discover-dark', 'dark', ['--qibi-preview-discover']),
+    ('discover-light', 'light', ['--qibi-preview-discover']),
+    ('home-filters-dark', 'dark', ['--qibi-preview-filters']),
+    ('search-dark', 'dark', ['--qibi-preview-search']),
 ]:
     sim('ui', udid, 'appearance', appearance)
     sim('launch', '--terminate-running-process', udid, 'io.github.louisvuittonty.qibi',
         '-AppleLanguages', '(zh-Hans)', '-AppleLocale', 'zh_Hans_CN', *args)
     # Remote CI only: allow SwiftUI layout/appearance and public SFW loads to settle.
-    time.sleep(5 if args else 10)
+    time.sleep(16 if name.startswith('discover') else 12 if name.startswith('home') else 5)
     sim('io', udid, 'screenshot', out / (name + '.png'))
 sim('terminate', udid, 'io.github.louisvuittonty.qibi')
-print('Captured actual settings light/dark and public SFW discovery UI. No credentials supplied.')
+print('Captured real iOS home, ranking, discovery, filters, search and settings UI; public SFW only, no credentials supplied.')
