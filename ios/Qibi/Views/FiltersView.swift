@@ -3,6 +3,8 @@ import SwiftUI
 struct FiltersView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var opaqueControls: Bool { reduceTransparency || contrast == .increased }
     @EnvironmentObject private var access: AccessStore
     @State private var draft: SearchFilters
     @State private var showsAdvanced: Bool
@@ -50,14 +52,14 @@ struct FiltersView: View {
                 .scrollIndicators(.hidden)
             }
             .background {
-                if reduceTransparency { QibiTheme.canvas }
+                if opaqueControls { QibiTheme.canvas }
             }
             .toolbar(.hidden, for: .navigationBar)
         }
         .tint(.blue)
         .presentationDetents([.height(560), .large])
         .presentationCornerRadius(32)
-        .presentationBackground(reduceTransparency
+        .presentationBackground(opaqueControls
             ? AnyShapeStyle(QibiTheme.canvas) : AnyShapeStyle(.ultraThinMaterial))
         .presentationDragIndicator(.visible)
     }
@@ -88,6 +90,9 @@ struct FiltersView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
+                        .background {
+                            if opaqueControls { Circle().fill(.blue) }
+                        }
                         .qibiGlass(cornerRadius: 23, tint: .blue, interactive: true)
                 }
                 .accessibilityLabel("应用筛选")
@@ -118,6 +123,11 @@ struct FiltersView: View {
                                             .qibiGlass(cornerRadius: 26,
                                                        tint: selected ? QibiTheme.accent.opacity(0.24) : nil,
                                                        interactive: true)
+                                            .overlay {
+                                                if selected && opaqueControls {
+                                                    Capsule().strokeBorder(Color.primary, lineWidth: 2)
+                                                }
+                                            }
                                         Text(orientationTitle(ratio))
                                             .font(.subheadline.weight(.semibold))
                                             .frame(width: cellWidth)

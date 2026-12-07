@@ -1,6 +1,7 @@
 import XCTest
 
-/// Real app UI only: no fixtures, credentials, network-result or glass-pixel assertions.
+/// Real app UI only: no fixtures, credentials or glass-pixel assertions.
+/// The pinned-rail case requires public SFW cards to verify actual feed motion.
 /// Add this file to an iOS UI-testing target whose Target Application is Qibi.
 /// Run serially on a clean simulator; the persistence case intentionally shares app defaults.
 @MainActor
@@ -38,7 +39,18 @@ final class HomeNavigationUITests: XCTestCase {
 
     func testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue() throws {
         let app = try launchHome()
-        defer { app.terminate() }
+        let original = try expansion(in: app)
+        defer {
+            if button("filters.cancel", in: app).exists {
+                button("filters.cancel", in: app).tap()
+            }
+            restoreExpansion(original, in: app)
+            app.terminate()
+        }
+        if original == .collapsed {
+            try tap(button("home.togglePurity", in: app))
+            try expectExpansion(.expanded, in: app)
+        }
         try tap(button("home.filters", in: app))
 
         let rail = app.scrollViews["filters.ratio"]
@@ -48,11 +60,18 @@ final class HomeNavigationUITests: XCTestCase {
         }
         for option in options { try requireExists(option) }
         let selectedBefore = options.first(where: \.isSelected)?.identifier
-        XCTAssertNotNil(selectedBefore, "Exactly one direction must be selected.")
+        let custom = app.staticTexts["filters.ratio.custom"]
+        let customBefore = custom.exists ? custom.label : nil
+        XCTAssertTrue(selectedBefore != nil || customBefore != nil,
+                      "The stored ratio must have a shortcut or advanced-ratio description.")
 
         rail.swipeLeft()
         rail.swipeRight()
-        try tap(button("filters.ratio.landscape", in: app))
+        guard let changedDraft = options.first(where: { !$0.isSelected }) else {
+            XCTFail("A different draft direction must be available.")
+            throw UIStateError.unavailable
+        }
+        try tap(changedDraft)
         try tap(button("filters.cancel", in: app))
         try tap(button("home.filters", in: app))
         let reopened = ["any", "landscape", "portrait"].map {
@@ -60,11 +79,18 @@ final class HomeNavigationUITests: XCTestCase {
         }
         XCTAssertEqual(reopened.first(where: \.isSelected)?.identifier, selectedBefore,
                        "Horizontal navigation and cancel must not apply the draft.")
+        let reopenedCustom = app.staticTexts["filters.ratio.custom"]
+        XCTAssertEqual(reopenedCustom.exists ? reopenedCustom.label : nil, customBefore)
     }
 
     func testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls() throws {
         let app = try launchHome()
-        defer { app.terminate() }
+        let original = try expansion(in: app)
+        defer { restoreExpansion(original, in: app); app.terminate() }
+        if original == .collapsed {
+            try tap(button("home.togglePurity", in: app))
+            try expectExpansion(.expanded, in: app)
+        }
 
         let feed = app.scrollViews["home.wallpaperScroll"]
         let sortRail = app.scrollViews["home.sortMenu"]
@@ -80,7 +106,11 @@ final class HomeNavigationUITests: XCTestCase {
         )
         guard wait("Public SFW wallpaper cards must load before scroll verification", {
             cards.count > 0
-        }) else { throw UIStateError.unavailable }
+        }, timeout: 30) else { throw UIStateError.unavailable }
+        let before = XCTAttachment(screenshot: app.screenshot())
+        before.name = "home-before-scroll-glass-rails"
+        before.lifetime = .keepAlways
+        add(before)
         let headerY = sortRail.frame.minY
         let cardID = cards.firstMatch.identifier
         let card = app.buttons.matching(identifier: cardID).firstMatch
@@ -302,10 +332,11 @@ final class HomeNavigationUITests: XCTestCase {
 
     @discardableResult
     private func wait(_ message: String, _ condition: @escaping () -> Bool,
+                      timeout: TimeInterval = 8,
                       file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in condition() }, object: nil)
-        let completed = XCTWaiter.wait(for: [expectation], timeout: 8) == .completed
+        let completed = XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
         if !completed { XCTFail(message, file: file, line: line) }
         return completed
     }

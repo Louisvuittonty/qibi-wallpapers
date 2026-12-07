@@ -101,7 +101,7 @@ struct HomeView: View {
 
     private var homeHeader: some View {
         VStack(spacing: 7) {
-            QibiGlassControls(spacing: 4) {
+            QibiGlassControls(spacing: 12) {
                 HStack(spacing: 5) {
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -207,7 +207,7 @@ struct HomeView: View {
 
     private var purityBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            QibiGlassControls(spacing: 4) {
+            QibiGlassControls(spacing: 12) {
                 HStack(spacing: 5) {
                     purityChip("安全", value: .sfw, sample: "sfw")
                     purityChip("敏感", value: .sketchyOnly, sample: "sketchy")
