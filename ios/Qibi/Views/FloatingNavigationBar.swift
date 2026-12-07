@@ -56,19 +56,24 @@ struct FloatingNavigationBar: View {
     }
 
     private var destinations: some View {
-        HStack(spacing: 0) {
-            ForEach(tabs.indices, id: \.self) { index in
-                Button { select(index) } label: {
-                    destinationLabel(index)
-                        .contentShape(Capsule())
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(tabs.indices, id: \.self) { index in
+                    Button { select(index) } label: {
+                        destinationLabel(index)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(DockPressStyle(reduceMotion: reduceMotion))
+                    .accessibilityLabel(tabs[index].title)
+                    .accessibilityAddTraits(selection == index ? .isSelected : [])
+                    .accessibilityIdentifier("navigation.tab.\(index)")
                 }
-                .buttonStyle(DockPressStyle(reduceMotion: reduceMotion))
-                .accessibilityLabel(tabs[index].title)
-                .accessibilityAddTraits(selection == index ? .isSelected : [])
-                .accessibilityIdentifier("navigation.tab.\(index)")
             }
+            .padding(4)
         }
-        .padding(4)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .accessibilityIdentifier("navigation.menuRail")
     }
 
     @ViewBuilder private var dockSurface: some View {
@@ -96,23 +101,27 @@ struct FloatingNavigationBar: View {
         }
         .foregroundStyle(.primary)
         .padding(.vertical, 6)
-        .frame(minWidth: 44, maxWidth: .infinity)
+        .frame(width: 64)
         .frame(minHeight: max(52, height - 8))
 
-        if indicatedSelection != index {
+        let selected = indicatedSelection == index
+        if #available(iOS 26.0, *), !opaqueControls {
+            // Glass wraps the actual label so its effect never samples and
+            // blurs the symbol/text that should be rendered on its surface.
             label
-        } else if #available(iOS 26.0, *), !opaqueControls {
-            // Apply glass to the label itself. A separate effect in .background
-            // can sample and blur the very glyphs it is meant to sit behind.
-            label
-                .glassEffect(.regular.tint(QibiTheme.accent.opacity(0.22))
+                .glassEffect(.regular
+                    .tint(selected ? QibiTheme.accent.opacity(0.22) : nil)
                     .interactive(!reduceMotion), in: Capsule())
-                .glassEffectID("selection", in: indicatorNamespace)
+                .glassEffectID(selected ? "selection" : nil, in: indicatorNamespace)
                 .glassEffectTransition(.matchedGeometry)
-        } else {
+        } else if selected {
             label.background {
                 fallbackSelectionLens.padding(.horizontal, 2)
             }
+        } else {
+            label
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) }
         }
     }
 

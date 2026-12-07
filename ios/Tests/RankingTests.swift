@@ -316,7 +316,7 @@ final class RankingTests: XCTestCase {
                 let items = try rankingQueryItems(url)
                 XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), rankingDummyKey)
                 XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"),
-                               "Qibi/1.3.1 (Unofficial Wallhaven client)")
+                               "Qibi/1.3.2 (Unofficial Wallhaven client)")
                 XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
                 XCTAssertNil(request.httpBody)
                 XCTAssertFalse(url.absoluteString.contains(rankingDummyKey))

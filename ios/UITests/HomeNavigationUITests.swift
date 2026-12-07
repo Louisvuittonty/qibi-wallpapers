@@ -36,6 +36,72 @@ final class HomeNavigationUITests: XCTestCase {
         }
     }
 
+    func testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue() throws {
+        let app = try launchHome()
+        defer { app.terminate() }
+        try tap(button("home.filters", in: app))
+
+        let rail = app.scrollViews["filters.ratio"]
+        try requireHittable(rail)
+        let options = ["any", "landscape", "portrait"].map {
+            button("filters.ratio.\($0)", in: app)
+        }
+        for option in options { try requireExists(option) }
+        let selectedBefore = options.first(where: \.isSelected)?.identifier
+        XCTAssertNotNil(selectedBefore, "Exactly one direction must be selected.")
+
+        rail.swipeLeft()
+        rail.swipeRight()
+        try tap(button("filters.ratio.landscape", in: app))
+        try tap(button("filters.cancel", in: app))
+        try tap(button("home.filters", in: app))
+        let reopened = ["any", "landscape", "portrait"].map {
+            button("filters.ratio.\($0)", in: app)
+        }
+        XCTAssertEqual(reopened.first(where: \.isSelected)?.identifier, selectedBefore,
+                       "Horizontal navigation and cancel must not apply the draft.")
+    }
+
+    func testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls() throws {
+        let app = try launchHome()
+        defer { app.terminate() }
+
+        let feed = app.scrollViews["home.wallpaperScroll"]
+        let sortRail = app.scrollViews["home.sortMenu"]
+        let purityRail = app.scrollViews["home.purityMenu"]
+        let arrow = button("home.togglePurity", in: app)
+        try requireHittable(feed)
+        try requireHittable(sortRail)
+        try requireHittable(purityRail)
+        try requireHittable(arrow)
+
+        let cards = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "wallpaper.")
+        )
+        guard wait("Public SFW wallpaper cards must load before scroll verification", {
+            cards.count > 0
+        }) else { throw UIStateError.unavailable }
+        let headerY = sortRail.frame.minY
+        let card = cards.firstMatch
+        let cardY = card.frame.minY
+        let start = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.76))
+        let end = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.53))
+        start.press(forDuration: 0.05, thenDragTo: end)
+
+        try requireHittable(sortRail)
+        try requireHittable(purityRail)
+        try requireHittable(arrow)
+        XCTAssertEqual(sortRail.frame.minY, headerY, accuracy: 12,
+                       "The glass controls should remain pinned while the feed scrolls.")
+        XCTAssertLessThan(card.frame.minY, cardY,
+                          "The real wallpaper grid must continue moving under the pinned controls.")
+
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "home-scrolled-glass-rails"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testHorizontalMenuHasSixEntriesAndSelectsFavoritesAndViews() throws {
         let app = try launchHome()
         defer { app.terminate() }
@@ -67,6 +133,7 @@ final class HomeNavigationUITests: XCTestCase {
     func testDockSwitchesBetweenAllFourRootDestinations() throws {
         let app = try launchHome()
         defer { app.terminate() }
+        try requireHittable(app.scrollViews["navigation.menuRail"])
         for index in [1, 2, 3, 0] {
             try selectTab(index, in: app)
             switch index {

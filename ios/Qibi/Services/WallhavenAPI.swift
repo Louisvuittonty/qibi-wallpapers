@@ -204,7 +204,7 @@ actor WallhavenAPI: WallhavenServing {
         try Task.checkCancellation()
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Qibi/1.3.1 (Unofficial Wallhaven client)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Qibi/1.3.2 (Unofficial Wallhaven client)", forHTTPHeaderField: "User-Agent")
         if let key { request.setValue(key, forHTTPHeaderField: "X-API-Key") }
         do {
             // A task delegate also enforces this rule on injected sessions used by tests.

@@ -54,7 +54,8 @@ struct FiltersView: View {
         .tint(.blue)
         .presentationDetents([.height(560), .large])
         .presentationCornerRadius(32)
-        .presentationBackground(.regularMaterial)
+        .presentationBackground(reduceTransparency
+            ? AnyShapeStyle(QibiTheme.canvas) : AnyShapeStyle(.ultraThinMaterial))
         .presentationDragIndicator(.visible)
     }
 
@@ -69,8 +70,7 @@ struct FiltersView: View {
                         .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
-                        .background(Color.primary.opacity(0.09), in: Circle())
-                        .contentShape(Circle())
+                        .qibiGlass(cornerRadius: 23, interactive: true)
                 }
                 .accessibilityLabel("取消筛选")
                 .accessibilityHint("关闭面板，不应用本次修改")
@@ -85,8 +85,7 @@ struct FiltersView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .background(.blue, in: Circle())
-                        .contentShape(Circle())
+                        .qibiGlass(cornerRadius: 23, tint: .blue, interactive: true)
                 }
                 .accessibilityLabel("应用筛选")
                 .accessibilityIdentifier("filters.apply")
@@ -101,39 +100,45 @@ struct FiltersView: View {
     private var orientationSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeading("方向")
-            HStack(spacing: 5) {
-                ForEach(orientations) { ratio in
-                    let selected = draft.ratio == ratio
-                    Button { draft.ratio = ratio } label: {
-                        VStack(spacing: 10) {
-                            Image(systemName: orientationSymbol(ratio))
-                                .font(.system(size: 26, weight: .regular))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 44)
-                                .background(selected ? Color.primary.opacity(0.16) : Color.clear,
-                                            in: Capsule())
-                            Text(orientationTitle(ratio))
-                                .font(.subheadline.weight(.semibold))
-                                .fixedSize(horizontal: false, vertical: true)
+            GeometryReader { geometry in
+                let cellWidth = max(96, min(120, (geometry.size.width - 18) / 3))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    QibiGlassControls(spacing: 4) {
+                        HStack(spacing: 4) {
+                            ForEach(orientations) { ratio in
+                                let selected = draft.ratio == ratio
+                                Button { draft.ratio = ratio } label: {
+                                    VStack(spacing: 7) {
+                                        Image(systemName: orientationSymbol(ratio))
+                                            .font(.system(size: 26, weight: .regular))
+                                            .frame(height: 34)
+                                        Text(orientationTitle(ratio))
+                                            .font(.subheadline.weight(.semibold))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .foregroundStyle(.primary)
+                                    .frame(width: cellWidth, height: 82)
+                                    .contentShape(Capsule())
+                                    .qibiGlass(cornerRadius: 24,
+                                               tint: selected ? QibiTheme.accent.opacity(0.24) : nil,
+                                               interactive: true)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(orientationTitle(ratio))
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                                .accessibilityIdentifier("filters.ratio.\(ratio.rawValue)")
+                            }
                         }
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, minHeight: 80)
-                        .padding(.vertical, 4)
-                        .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                        .padding(2)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(orientationTitle(ratio))
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("filters.ratio.\(ratio.rawValue)")
                 }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("filters.ratio")
             }
-            .padding(.horizontal, 5)
-            .background(alignment: .top) {
-                Capsule().fill(Color.primary.opacity(0.05)).frame(height: 52)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("filters.ratio")
+            .frame(height: 90)
 
             if !orientations.contains(draft.ratio) {
                 Text("已选：\(draft.ratio.title)，可在高级筛选中调整。")
@@ -268,8 +273,7 @@ struct FiltersView: View {
             }
         }
         .padding(16)
-        .background(Color.primary.opacity(0.05),
-                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .qibiGlass(cornerRadius: 20)
         .accessibilityIdentifier("filters.advanced")
     }
 
@@ -285,6 +289,8 @@ struct FiltersView: View {
                 showsAdvanced = false
             }
             .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, 16)
+            .qibiGlass(cornerRadius: 22, interactive: true)
             .accessibilityIdentifier("filters.reset")
             Text("应用后自动记住筛选；恢复默认不会更改首页排序。")
                 .font(.footnote)
@@ -297,8 +303,7 @@ struct FiltersView: View {
 
     private func grouped<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .background(Color.primary.opacity(0.05),
-                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .qibiGlass(cornerRadius: 22)
     }
 
     private func sectionHeading(_ title: String) -> some View {

@@ -60,6 +60,7 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            .accessibilityIdentifier("home.wallpaperScroll")
             .onChange(of: requestID) { _, _ in scroll.scrollTo("home.top", anchor: .top) }
             .refreshable {
                 imageRetryEpoch &+= 1
@@ -99,63 +100,70 @@ struct HomeView: View {
 
     private var homeHeader: some View {
         VStack(spacing: 7) {
-            HStack(spacing: 8) {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            sortChip(.random)
-                            sortChip(.latest)
-                            sortChip(.popular)
-                            rankingMenu.id(FeedKind.toplist.rawValue)
-                            sortChip(.favorites)
-                            sortChip(.views)
+            QibiGlassControls(spacing: 4) {
+                HStack(spacing: 5) {
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 4) {
+                                sortChip(.random)
+                                sortChip(.latest)
+                                sortChip(.popular)
+                                rankingMenu.id(FeedKind.toplist.rawValue)
+                                sortChip(.favorites)
+                                sortChip(.views)
+                            }
+                            .padding(2)
                         }
-                        .padding(.horizontal, 1)
+                        .scrollBounceBehavior(.basedOnSize)
+                        .accessibilityIdentifier("home.sortMenu")
+                        .onAppear { proxy.scrollTo(kind.rawValue, anchor: .center) }
+                        .onChange(of: kind) { _, value in proxy.scrollTo(value.rawValue, anchor: .center) }
                     }
-                    .accessibilityIdentifier("home.sortMenu")
-                    .onAppear { proxy.scrollTo(kind.rawValue, anchor: .center) }
-                    .onChange(of: kind) { _, value in proxy.scrollTo(value.rawValue, anchor: .center) }
-                }
-                Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                        showsPurity.toggle()
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            showsPurity.toggle()
+                        }
+                    } label: {
+                        Image(systemName: showsPurity ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 20, weight: .semibold))
+                            .frame(width: 46, height: 46)
+                            .qibiGlass(cornerRadius: 24, interactive: true)
                     }
-                } label: {
-                    Image(systemName: showsPurity ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 20, weight: .semibold))
-                        .frame(width: 46, height: 46)
-                        .qibiGlass(cornerRadius: 24, interactive: true)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showsPurity ? "收起内容分级" : "展开内容分级")
+                    .accessibilityValue(showsPurity ? "已展开" : "已收起")
+                    .accessibilityHint("只控制第二排内容分级的显示，不更改排序或筛选")
+                    .accessibilityIdentifier("home.togglePurity")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(showsPurity ? "收起内容分级" : "展开内容分级")
-                .accessibilityValue(showsPurity ? "已展开" : "已收起")
-                .accessibilityHint("只控制第二排内容分级的显示，不更改排序或筛选")
-                .accessibilityIdentifier("home.togglePurity")
+                .padding(2)
             }
             if showsPurity {
                 purityBar.transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 10)
         .padding(.top, 5)
         .padding(.bottom, 8)
-        .background(Color(uiColor: .systemBackground))
+        // Keep the pinned rail floating over the feed. Individual controls provide
+        // the glass, so wallpaper remains visible while scrolling beneath it.
+        .background(Color.clear)
     }
 
     private func sortChip(_ item: FeedKind) -> some View {
-        Button { kind = item } label: {
+        let selected = kind == item
+        return Button { kind = item } label: {
             Text(item.title)
                 .font(.system(.subheadline, design: .default).weight(.semibold))
-                .foregroundStyle(kind == item ? Color.primary : Color.secondary)
-                .padding(.horizontal, 15)
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                .padding(.horizontal, 14)
                 .frame(minHeight: 44)
-                .background {
-                    if kind == item { Capsule().fill(Color.primary.opacity(0.1)) }
-                }
+                .qibiGlass(cornerRadius: 24,
+                           tint: selected ? QibiTheme.accent.opacity(0.20) : nil,
+                           interactive: true)
         }
         .buttonStyle(.plain)
         .id(item.rawValue)
-        .accessibilityAddTraits(kind == item ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("home.sort.\(item.rawValue)")
     }
 
@@ -186,32 +194,39 @@ struct HomeView: View {
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(kind == .toplist ? Color.primary : Color.secondary)
-            .padding(.horizontal, 13)
+            .padding(.horizontal, 12)
             .frame(minHeight: 44)
-            .background {
-                if kind == .toplist { Capsule().fill(Color.primary.opacity(0.1)) }
-            }
+            .qibiGlass(cornerRadius: 24,
+                       tint: kind == .toplist ? QibiTheme.accent.opacity(0.20) : nil,
+                       interactive: true)
         }
         .accessibilityLabel("排行榜，\(range.title)，选择时间范围")
         .accessibilityIdentifier("home.sort.toplist")
     }
 
     private var purityBar: some View {
-        HStack(spacing: 8) {
-            Spacer(minLength: 0)
-            purityChip("安全", value: .sfw, sample: "sfw")
-            purityChip("敏感", value: .sketchyOnly, sample: "sketchy")
-            purityChip("成人", value: .nsfw, sample: "nsfw")
-            Button { showsFilters = true } label: {
-                Image(systemName: "line.3.horizontal.decrease")
-                    .font(.system(size: 20, weight: .medium))
-                    .frame(width: 44, height: 40)
-                    .qibiGlass(cornerRadius: 22, interactive: true)
+        ScrollView(.horizontal, showsIndicators: false) {
+            QibiGlassControls(spacing: 4) {
+                HStack(spacing: 5) {
+                    purityChip("安全", value: .sfw, sample: "sfw")
+                    purityChip("敏感", value: .sketchyOnly, sample: "sketchy")
+                    purityChip("成人", value: .nsfw, sample: "nsfw")
+                    Button { showsFilters = true } label: {
+                        Image(systemName: "line.3.horizontal.decrease")
+                            .font(.system(size: 20, weight: .medium))
+                            .frame(width: 44, height: 42)
+                            .qibiGlass(cornerRadius: 23, interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("筛选方向、类型及分辨率")
+                    .accessibilityIdentifier("home.filters")
+                }
+                .padding(2)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("筛选方向、类型及分辨率")
-            .accessibilityIdentifier("home.filters")
         }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .accessibilityIdentifier("home.purityMenu")
     }
 
     private func purityChip(_ title: String, value: PurityFilter, sample: String) -> some View {
@@ -229,8 +244,10 @@ struct HomeView: View {
             }
             .foregroundStyle(selected ? Color.primary : Color.secondary)
             .padding(.horizontal, 14)
-            .frame(minHeight: 38)
-            .background(Color.primary.opacity(selected ? 0.12 : 0.045), in: Capsule())
+            .frame(minHeight: 42)
+            .qibiGlass(cornerRadius: 23,
+                       tint: selected ? QibiTheme.accent.opacity(0.20) : nil,
+                       interactive: true)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title)内容\(selected ? "，已选中" : "")")
