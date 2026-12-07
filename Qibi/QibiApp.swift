@@ -21,9 +21,17 @@ private struct RootView: View {
     @EnvironmentObject private var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selectedTab = 0
+    @State private var selectedTab: Int
     @State private var storageError: String?
     @State private var showsStorageError = false
+
+    init() {
+        #if DEBUG
+        _selectedTab = State(initialValue: ProcessInfo.processInfo.arguments.contains("--qibi-preview-settings") ? 2 : 0)
+        #else
+        _selectedTab = State(initialValue: 0)
+        #endif
+    }
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -47,6 +55,10 @@ private struct RootView: View {
                 }
                 .accessibilityLabel("内容已隐藏")
             }
+        }
+        .task { await access.restoreSavedAccessIfNeeded() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await access.restoreSavedAccessIfNeeded() } }
         }
         .onAppear { showStorageError(favorites.errorMessage) }
         .onChange(of: favorites.errorMessage) { _, message in showStorageError(message) }

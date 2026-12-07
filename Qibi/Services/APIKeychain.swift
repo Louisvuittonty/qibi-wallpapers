@@ -13,16 +13,21 @@ enum APIKeychainError: Error, LocalizedError {
     case status(OSStatus)
     case invalidStoredData
 
-    var errorDescription: String? {
+    /// Only fixed copy and a numeric OSStatus are exposed; never Security/NSError descriptions.
+    var safeMessage: String {
         switch self {
+        case .status(errSecMissingEntitlement):
+            return "签名缺少钥匙串访问权限（-34018），请检查签名工具与描述文件并重新签名。"
         case .status(errSecInteractionNotAllowed), .status(errSecNotAvailable):
             return "钥匙串暂不可用，请解锁设备后重试。"
-        case .status:
-            return "钥匙串操作未成功，请稍后重试。"
+        case .status(let status):
+            return "钥匙串操作未成功（错误 \(status)），请稍后重试。"
         case .invalidStoredData:
             return "已保存的密钥数据无法读取，请重新保存或删除。"
         }
     }
+
+    var errorDescription: String? { safeMessage }
 }
 
 @MainActor

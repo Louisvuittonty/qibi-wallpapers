@@ -6,6 +6,7 @@ struct RemoteImage: View {
     let url: URL
     let maxPixel: CGFloat
     let contentMode: ContentMode
+    @Environment(\.qibiImageRetryEpoch) private var imageRetryEpoch
 
     @State private var image: UIImage?
     @State private var isLoading = true
@@ -63,6 +64,10 @@ struct RemoteImage: View {
             .clipped()
         }
         .task(id: requestKey) { await load() }
+        .onChange(of: imageRetryEpoch) { _, _ in
+            guard image == nil, !isLoading else { return }
+            retry += 1
+        }
     }
 
     private func load() async {

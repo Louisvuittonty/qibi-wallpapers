@@ -210,14 +210,14 @@ final class CoreTests: XCTestCase {
     }
 
     @MainActor
-    func testFailedReloadKeepsOldDataAndRetriesSameFirstPage() async throws {
+    func testFailedChangedSearchClearsOldDataAndRetriesSameFirstPage() async throws {
         let old = try makePage(["aaaaaa"], current: 1, last: 1)
         let new = try makePage(["bbbbbb"], current: 1, last: 1)
         let api = QueueAPI([.success(old), .failure(.offline), .success(new)])
         let store = FeedStore(api: api)
         await store.reload(query: "old", kind: .latest, filters: SearchFilters())
         await store.reload(query: "new", kind: .latest, filters: SearchFilters())
-        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa"])
+        XCTAssertTrue(store.wallpapers.isEmpty)
         XCTAssertNotNil(store.errorMessage)
         XCTAssertFalse(store.isLoading)
         await store.loadMore()
@@ -226,6 +226,28 @@ final class CoreTests: XCTestCase {
         let calls = await api.recordedCalls()
         XCTAssertEqual(calls.map(\.page), [1, 1, 1])
         XCTAssertEqual(calls.map(\.query), ["old", "new", "new"])
+    }
+
+    @MainActor
+    func testFailedSameSelectionRefreshRetainsExistingResults() async throws {
+        let old = try makePage(["aaaaaa"], current: 1, last: 1)
+        let api = QueueAPI([.success(old), .failure(.offline)])
+        let store = FeedStore(api: api)
+        await store.reload(query: "nature", kind: .latest, filters: SearchFilters())
+        await store.reload(query: " nature ", kind: .latest, filters: SearchFilters())
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa"])
+        XCTAssertNotNil(store.errorMessage)
+    }
+
+    @MainActor
+    func testFailedChangedCategoryClearsOldResults() async throws {
+        let old = try makePage(["aaaaaa"], current: 1, last: 1)
+        let api = QueueAPI([.success(old), .failure(.offline)])
+        let store = FeedStore(api: api)
+        await store.reload(query: "", kind: .latest, filters: SearchFilters())
+        await store.reload(query: "", kind: .latest, filters: SearchFilters(category: .anime))
+        XCTAssertTrue(store.wallpapers.isEmpty)
+        XCTAssertEqual(store.total, 0)
     }
 
     @MainActor

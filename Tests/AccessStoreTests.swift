@@ -44,9 +44,10 @@ final class AccessStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testColdLaunchLoadsOnlyKeyAndNeverRestoresSensitiveConsent() async {
+    func testColdLaunchRestoresVerifiedConsentBeforeRevalidationFinishes() async {
         let storage = MemoryKeyStore(key: dummyKeyA)
-        let first = AccessStore(secureStore: storage, validator: { _ in })
+        let preferences = MemoryAccessPreferences()
+        let first = AccessStore(secureStore: storage, preferences: preferences, validator: { _ in })
         XCTAssertTrue(first.hasAPIKey)
         XCTAssertFalse(first.sensitiveEnabled)
         XCTAssertEqual(first.snapshot.apiKey, dummyKeyA)
@@ -55,15 +56,31 @@ final class AccessStoreTests: XCTestCase {
         XCTAssertFalse(first.sensitiveEnabled)
         await first.validateSavedKey()
         XCTAssertTrue(first.isKeyVerified)
-        let before = first.revision
+        XCTAssertEqual(preferences.rememberedAccess?.sensitiveConsent, false)
         first.setSensitiveEnabled(true)
         XCTAssertTrue(first.snapshot.canAccessSensitive)
-        XCTAssertNotEqual(first.revision, before)
-        let second = AccessStore(secureStore: storage, validator: { _ in })
+        XCTAssertEqual(preferences.rememberedAccess?.sensitiveConsent, true)
+
+        let validator = ControlledKeyValidator()
+        let second = AccessStore(secureStore: storage, preferences: preferences,
+                                 validator: { try await validator.validate($0) })
         XCTAssertTrue(second.hasAPIKey)
-        XCTAssertFalse(second.isKeyVerified)
+        XCTAssertFalse(second.isKeyVerified) // Init alone never opens the gate or calls the network.
         XCTAssertFalse(second.sensitiveEnabled)
-        XCTAssertFalse(second.snapshot.canAccessSensitive)
+        let before = second.revision
+        let task = Task { await second.restoreSavedAccessIfNeeded() }
+        await validator.waitForRequests(1)
+        XCTAssertTrue(second.isKeyVerified)
+        XCTAssertTrue(second.sensitiveEnabled)
+        XCTAssertTrue(second.snapshot.canAccessSensitive)
+        XCTAssertTrue(second.isValidating)
+        XCTAssertNotEqual(second.revision, before)
+        let restoredRevision = second.revision
+        await validator.finish(0)
+        await task.value
+        XCTAssertFalse(second.isValidating)
+        XCTAssertEqual(second.revision, restoredRevision)
+        XCTAssertTrue(second.sensitiveEnabled)
         XCTAssertEqual(storage.saveCount, 0)
         XCTAssertEqual(storage.deleteCount, 0)
     }
@@ -396,6 +413,502 @@ final class AccessStoreTests: XCTestCase {
         XCTAssertFalse(store.snapshot.canAccessSensitive)
         XCTAssertNotEqual(store.revision, current)
         XCTAssertTrue(store.authorizationNotice?.contains("401") == true)
+    }
+
+    @MainActor
+    func testLegacyKeyAutoValidatesWithoutConsentAndRestoreIsIdempotent() async {
+        let preferences = MemoryAccessPreferences()
+        let validator = ControlledKeyValidator()
+        let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                validator: { try await validator.validate($0) })
+        let task = Task { await store.restoreSavedAccessIfNeeded() }
+        await validator.waitForRequests(1)
+        XCTAssertFalse(store.isKeyVerified)
+        XCTAssertFalse(store.sensitiveEnabled)
+        await store.restoreSavedAccessIfNeeded()
+        await store.validateSavedKey()
+        var calls = await validator.recordedKeys()
+        XCTAssertEqual(calls, [dummyKeyA])
+        await validator.finish(0)
+        await task.value
+        XCTAssertTrue(store.isKeyVerified)
+        XCTAssertFalse(store.sensitiveEnabled)
+        XCTAssertEqual(preferences.rememberedAccess?.isKeyVerified, true)
+        XCTAssertEqual(preferences.rememberedAccess?.sensitiveConsent, false)
+        await store.restoreSavedAccessIfNeeded()
+        calls = await validator.recordedKeys()
+        XCTAssertEqual(calls, [dummyKeyA])
+    }
+
+    @MainActor
+    func testGuestRestoreDoesNotValidateAndDiscardsOrphanedConsent() async {
+        let preferences = rememberedPreferences()
+        let validator = ControlledKeyValidator()
+        let store = AccessStore(secureStore: MemoryKeyStore(), preferences: preferences,
+                                validator: { try await validator.validate($0) })
+        await store.restoreSavedAccessIfNeeded()
+        await store.restoreSavedAccessIfNeeded()
+        XCTAssertEqual(store.snapshot, .publicOnly)
+        XCTAssertFalse(store.isKeyVerified)
+        XCTAssertNil(preferences.rememberedAccess)
+        let calls = await validator.recordedKeys()
+        XCTAssertTrue(calls.isEmpty)
+    }
+
+    @MainActor
+    func testFingerprintMismatchNeverRestoresOrResurrectsPreviousKeyConsent() async {
+        let preferences = rememberedPreferences()
+        let storage = MemoryKeyStore(key: dummyKeyB)
+        let store = AccessStore(secureStore: storage, preferences: preferences,
+                                validator: { _ in throw WallhavenAPIError.offline })
+        await store.restoreSavedAccessIfNeeded()
+        XCTAssertFalse(store.isKeyVerified)
+        XCTAssertFalse(store.sensitiveEnabled)
+        XCTAssertNil(preferences.rememberedAccess)
+        storage.key = dummyKeyA
+        let oldKeyAgain = AccessStore(secureStore: storage, preferences: preferences, validator: { _ in })
+        await oldKeyAgain.restoreSavedAccessIfNeeded()
+        XCTAssertTrue(oldKeyAgain.isKeyVerified)
+        XCTAssertFalse(oldKeyAgain.sensitiveEnabled)
+        XCTAssertEqual(preferences.rememberedAccess?.sensitiveConsent, false)
+    }
+
+    @MainActor
+    func testMalformedOrUnknownVersionGrantCannotOpenAccess() async {
+        let fingerprint = APIKeyFingerprint.make(for: dummyKeyA)
+        let records = [
+            RememberedAccess(keyFingerprint: fingerprint, isKeyVerified: false, sensitiveConsent: true),
+            RememberedAccess(version: 2, keyFingerprint: fingerprint, isKeyVerified: true, sensitiveConsent: true),
+            RememberedAccess(keyFingerprint: "invalid", isKeyVerified: true, sensitiveConsent: true)
+        ]
+        for record in records {
+            let preferences = MemoryAccessPreferences(rememberedAccess: record)
+            let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                    validator: { _ in throw WallhavenAPIError.offline })
+            await store.restoreSavedAccessIfNeeded()
+            XCTAssertFalse(store.isKeyVerified)
+            XCTAssertFalse(store.sensitiveEnabled)
+            XCTAssertNil(preferences.rememberedAccess)
+        }
+    }
+
+    @MainActor
+    func testExplicitDisablePersistsAcrossInstancesWithoutLosingVerification() async {
+        let storage = MemoryKeyStore(key: dummyKeyA)
+        let preferences = rememberedPreferences()
+        let first = AccessStore(secureStore: storage, preferences: preferences, validator: { _ in })
+        await first.restoreSavedAccessIfNeeded()
+        first.setSensitiveEnabled(false)
+        XCTAssertTrue(first.isKeyVerified)
+        XCTAssertFalse(first.sensitiveEnabled)
+        XCTAssertEqual(preferences.rememberedAccess?.sensitiveConsent, false)
+        let second = AccessStore(secureStore: storage, preferences: preferences,
+                                 validator: { _ in throw WallhavenAPIError.offline })
+        await second.restoreSavedAccessIfNeeded()
+        XCTAssertTrue(second.isKeyVerified)
+        XCTAssertFalse(second.sensitiveEnabled)
+        XCTAssertEqual(preferences.rememberedAccess?.sensitiveConsent, false)
+    }
+
+    @MainActor
+    func testExplicitDisableBeforeRestoreOverridesRememberedConsent() async {
+        let preferences = rememberedPreferences()
+        let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                validator: { _ in throw WallhavenAPIError.offline })
+        store.setSensitiveEnabled(false)
+        await store.restoreSavedAccessIfNeeded()
+        XCTAssertTrue(store.isKeyVerified)
+        XCTAssertFalse(store.sensitiveEnabled)
+        XCTAssertEqual(preferences.rememberedAccess?.sensitiveConsent, false)
+    }
+
+    @MainActor
+    func testTemporaryRevalidationErrorsPreserveRememberedGrantAcrossAnotherLaunch() async {
+        let errors: [WallhavenAPIError] = [.offline, .timedOut, .networkFailure,
+                                         .rateLimited(retryAfter: 73), .invalidData, .httpStatus(503)]
+        for error in errors {
+            let preferences = rememberedPreferences()
+            let original = preferences.rememberedAccess
+            let storage = MemoryKeyStore(key: dummyKeyA)
+            let store = AccessStore(secureStore: storage, preferences: preferences, validator: { _ in throw error })
+            await store.restoreSavedAccessIfNeeded()
+            XCTAssertTrue(store.isKeyVerified)
+            XCTAssertTrue(store.sensitiveEnabled)
+            XCTAssertEqual(preferences.rememberedAccess, original)
+            XCTAssertFalse(store.isValidating)
+            XCTAssertNil(store.authorizationNotice)
+            XCTAssertFalse(store.message?.contains("验证成功") == true)
+            let next = AccessStore(secureStore: storage, preferences: preferences,
+                                   validator: { _ in throw WallhavenAPIError.offline })
+            await next.restoreSavedAccessIfNeeded()
+            XCTAssertTrue(next.snapshot.canAccessSensitive)
+            XCTAssertEqual(preferences.rememberedAccess, original)
+        }
+    }
+
+    @MainActor
+    func testLegacyKeyTemporaryErrorsNeverPersistFalseVerificationOrConsent() async {
+        for error in [WallhavenAPIError.offline, .timedOut, .rateLimited(retryAfter: 3)] {
+            let preferences = MemoryAccessPreferences()
+            let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                    validator: { _ in throw error })
+            await store.restoreSavedAccessIfNeeded()
+            XCTAssertFalse(store.isKeyVerified)
+            XCTAssertFalse(store.sensitiveEnabled)
+            XCTAssertNil(preferences.rememberedAccess)
+            XCTAssertFalse(store.message?.contains("验证成功") == true)
+        }
+    }
+
+    @MainActor
+    func testDefiniteRevalidationRejectionRevokesPersistedGrantButKeepsKey() async {
+        for error in [WallhavenAPIError.unauthorized, .httpStatus(401)] {
+            let preferences = rememberedPreferences()
+            let storage = MemoryKeyStore(key: dummyKeyA)
+            let store = AccessStore(secureStore: storage, preferences: preferences, validator: { _ in throw error })
+            await store.restoreSavedAccessIfNeeded()
+            XCTAssertFalse(store.isKeyVerified)
+            XCTAssertFalse(store.sensitiveEnabled)
+            XCTAssertFalse(store.isValidating)
+            XCTAssertTrue(store.hasAPIKey)
+            XCTAssertEqual(storage.key, dummyKeyA)
+            XCTAssertNil(preferences.rememberedAccess)
+            XCTAssertNotNil(store.authorizationNotice)
+            XCTAssertFalse(store.authorizationNotice?.contains(dummyKeyA) == true)
+            let next = AccessStore(secureStore: storage, preferences: preferences,
+                                   validator: { _ in throw WallhavenAPIError.offline })
+            await next.restoreSavedAccessIfNeeded()
+            XCTAssertFalse(next.isKeyVerified)
+            XCTAssertFalse(next.sensitiveEnabled)
+        }
+    }
+
+    @MainActor
+    func testForbiddenRevalidationRetainsPriorGrantButCannotVerifyNewKey() async {
+        for error in [WallhavenAPIError.forbidden, .httpStatus(403)] {
+            for remembered in [false, true] {
+                let preferences = remembered ? rememberedPreferences() : MemoryAccessPreferences()
+                let original = preferences.rememberedAccess
+                let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                        validator: { _ in throw error })
+                await store.restoreSavedAccessIfNeeded()
+                XCTAssertEqual(store.isKeyVerified, remembered)
+                XCTAssertEqual(store.sensitiveEnabled, remembered)
+                XCTAssertEqual(preferences.rememberedAccess, original)
+                XCTAssertTrue(store.message?.contains("403") == true)
+                XCTAssertFalse(store.message?.contains("验证成功") == true)
+                XCTAssertFalse(store.message?.contains("访问已关闭") == true)
+            }
+        }
+    }
+
+    @MainActor
+    func testForbiddenContentRequestPreservesChoiceAndIgnoresStaleRevision() async {
+        for error in [WallhavenAPIError.forbidden, .httpStatus(403)] {
+            let preferences = rememberedPreferences()
+            let original = preferences.rememberedAccess
+            let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                    validator: { _ in })
+            await store.restoreSavedAccessIfNeeded()
+            let revision = store.revision
+            let message = store.message
+            store.reportAuthorizationFailure(error, for: UUID())
+            XCTAssertEqual(store.message, message)
+            store.reportAuthorizationFailure(error, for: revision)
+            XCTAssertTrue(store.isKeyVerified)
+            XCTAssertTrue(store.sensitiveEnabled)
+            XCTAssertEqual(preferences.rememberedAccess, original)
+            XCTAssertEqual(store.revision, revision)
+            XCTAssertTrue(store.authorizationNotice?.contains("403") == true)
+        }
+    }
+
+    @MainActor
+    func testRejectionFromAuthenticatedSFWRequestAlsoRevokesRememberedVerification() async {
+        let preferences = rememberedPreferences(consent: false)
+        let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                validator: { _ in })
+        await store.restoreSavedAccessIfNeeded()
+        XCTAssertTrue(store.isKeyVerified)
+        XCTAssertFalse(store.sensitiveEnabled)
+        let revision = store.revision
+        store.reportAuthorizationFailure(.unauthorized, for: revision)
+        XCTAssertFalse(store.isKeyVerified)
+        XCTAssertNotEqual(store.revision, revision)
+        XCTAssertNil(preferences.rememberedAccess)
+    }
+
+    @MainActor
+    func testCurrentRequestRejectionInvalidatesInFlightRevalidationSuccess() async {
+        let preferences = rememberedPreferences()
+        let validator = ControlledKeyValidator()
+        let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                validator: { try await validator.validate($0) })
+        let task = Task { await store.restoreSavedAccessIfNeeded() }
+        await validator.waitForRequests(1)
+        store.reportAuthorizationFailure(.unauthorized, for: store.revision)
+        let revision = store.revision
+        await validator.finish(0)
+        await task.value
+        XCTAssertFalse(store.isKeyVerified)
+        XCTAssertFalse(store.sensitiveEnabled)
+        XCTAssertEqual(store.revision, revision)
+        XCTAssertNil(preferences.rememberedAccess)
+        XCTAssertTrue(store.authorizationNotice?.contains("401") == true)
+    }
+
+    @MainActor
+    func testDisableDuringRevalidationCannotBeOverwrittenBySuccess() async {
+        let preferences = rememberedPreferences()
+        let validator = ControlledKeyValidator()
+        let storage = MemoryKeyStore(key: dummyKeyA)
+        let store = AccessStore(secureStore: storage, preferences: preferences,
+                                validator: { try await validator.validate($0) })
+        let task = Task { await store.restoreSavedAccessIfNeeded() }
+        await validator.waitForRequests(1)
+        store.setSensitiveEnabled(false)
+        let revision = store.revision
+        await validator.finish(0)
+        await task.value
+        XCTAssertTrue(store.isKeyVerified)
+        XCTAssertFalse(store.sensitiveEnabled)
+        XCTAssertEqual(store.revision, revision)
+        XCTAssertEqual(preferences.rememberedAccess?.sensitiveConsent, false)
+        let next = AccessStore(secureStore: storage, preferences: preferences, validator: { _ in })
+        await next.restoreSavedAccessIfNeeded()
+        XCTAssertFalse(next.sensitiveEnabled)
+    }
+
+    @MainActor
+    func testCancelledRevalidationRetainsGrantWithoutClaimingFreshSuccess() async {
+        let preferences = rememberedPreferences()
+        let original = preferences.rememberedAccess
+        let validator = ControlledKeyValidator()
+        let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                validator: { try await validator.validate($0) })
+        let task = Task { await store.restoreSavedAccessIfNeeded() }
+        await validator.waitForRequests(1)
+        task.cancel()
+        await validator.finish(0)
+        await task.value
+        XCTAssertTrue(store.isKeyVerified)
+        XCTAssertTrue(store.sensitiveEnabled)
+        XCTAssertFalse(store.isValidating)
+        XCTAssertEqual(preferences.rememberedAccess, original)
+        XCTAssertTrue(store.message?.contains("已取消") == true)
+        XCTAssertFalse(store.message?.contains("验证成功") == true)
+    }
+
+    @MainActor
+    func testEverySaveAttemptClearsRememberedGrantEvenWhenWriteFails() async {
+        for mode in ["invalid", "failure", "replacement", "same-key"] {
+            let storage = MemoryKeyStore(key: dummyKeyA)
+            let preferences = rememberedPreferences()
+            let store = AccessStore(secureStore: storage, preferences: preferences, validator: { _ in })
+            await store.restoreSavedAccessIfNeeded()
+            storage.failSave = mode == "failure"
+            let input = mode == "invalid" ? "INVALID" : (mode == "same-key" ? dummyKeyA : dummyKeyB)
+            XCTAssertEqual(store.saveKey(input), mode == "replacement" || mode == "same-key")
+            XCTAssertFalse(store.isKeyVerified)
+            XCTAssertFalse(store.sensitiveEnabled)
+            XCTAssertNil(preferences.rememberedAccess)
+            XCTAssertEqual(storage.key, mode == "replacement" ? dummyKeyB : dummyKeyA)
+            XCTAssertEqual(store.snapshot.apiKey, storage.key)
+            await store.restoreSavedAccessIfNeeded() // Cannot undo a user action with a delayed startup task.
+            XCTAssertFalse(store.isKeyVerified)
+            XCTAssertNil(preferences.rememberedAccess)
+            let next = AccessStore(secureStore: storage, preferences: preferences, validator: { _ in })
+            await next.restoreSavedAccessIfNeeded()
+            XCTAssertTrue(next.isKeyVerified)
+            XCTAssertFalse(next.sensitiveEnabled)
+        }
+    }
+
+    @MainActor
+    func testSuccessfulAndFailedDeletionBothPreventNextLaunchConsent() async {
+        for fails in [false, true] {
+            let storage = MemoryKeyStore(key: dummyKeyA)
+            let preferences = rememberedPreferences()
+            let store = AccessStore(secureStore: storage, preferences: preferences, validator: { _ in })
+            await store.restoreSavedAccessIfNeeded()
+            storage.failDelete = fails
+            XCTAssertEqual(store.removeKey(), !fails)
+            XCTAssertFalse(store.isKeyVerified)
+            XCTAssertFalse(store.sensitiveEnabled)
+            XCTAssertEqual(store.hasAPIKey, fails)
+            XCTAssertNil(preferences.rememberedAccess)
+            let next = AccessStore(secureStore: storage, preferences: preferences,
+                                   validator: { _ in throw WallhavenAPIError.offline })
+            await next.restoreSavedAccessIfNeeded()
+            XCTAssertFalse(next.isKeyVerified)
+            XCTAssertFalse(next.sensitiveEnabled)
+            XCTAssertEqual(next.hasAPIKey, fails)
+            XCTAssertNil(preferences.rememberedAccess)
+        }
+    }
+
+    @MainActor
+    func testStaleRestoreResultAndRequestRejectionCannotPolluteNewKeyGrant() async {
+        let oldResults: [WallhavenAPIError?] = [nil, .unauthorized, .offline]
+        for oldResult in oldResults {
+            let preferences = rememberedPreferences()
+            let validator = ControlledKeyValidator()
+            let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                    validator: { try await validator.validate($0) })
+            let old = Task { await store.restoreSavedAccessIfNeeded() }
+            await validator.waitForRequests(1)
+            let oldRevision = store.revision
+            XCTAssertTrue(store.saveKey(dummyKeyB))
+            XCTAssertNil(preferences.rememberedAccess)
+            let fresh = Task { await store.validateSavedKey() }
+            await validator.waitForRequests(2)
+            await validator.finish(1)
+            await fresh.value
+            store.setSensitiveEnabled(true)
+            let newGrant = preferences.rememberedAccess
+            let revision = store.revision
+            let message = store.message
+            XCTAssertEqual(newGrant?.keyFingerprint, APIKeyFingerprint.make(for: dummyKeyB))
+            store.reportAuthorizationFailure(.unauthorized, for: oldRevision)
+            await validator.finish(0, error: oldResult)
+            await old.value
+            XCTAssertTrue(store.isKeyVerified)
+            XCTAssertTrue(store.sensitiveEnabled)
+            XCTAssertEqual(store.snapshot.apiKey, dummyKeyB)
+            XCTAssertEqual(store.revision, revision)
+            XCTAssertEqual(store.message, message)
+            XCTAssertEqual(preferences.rememberedAccess, newGrant)
+        }
+    }
+
+    @MainActor
+    func testStaleRestoreSuccessCannotUndoFailedSaveOrDeletion() async {
+        for deletion in [false, true] {
+            let storage = MemoryKeyStore(key: dummyKeyA)
+            let preferences = rememberedPreferences()
+            let validator = ControlledKeyValidator()
+            let store = AccessStore(secureStore: storage, preferences: preferences,
+                                    validator: { try await validator.validate($0) })
+            let task = Task { await store.restoreSavedAccessIfNeeded() }
+            await validator.waitForRequests(1)
+            if deletion {
+                storage.failDelete = true
+                XCTAssertFalse(store.removeKey())
+            } else {
+                storage.failSave = true
+                XCTAssertFalse(store.saveKey(dummyKeyB))
+            }
+            let revision = store.revision
+            let message = store.message
+            await validator.finish(0)
+            await task.value
+            XCTAssertFalse(store.isKeyVerified)
+            XCTAssertFalse(store.sensitiveEnabled)
+            XCTAssertFalse(store.isValidating)
+            XCTAssertEqual(store.snapshot.apiKey, dummyKeyA)
+            XCTAssertEqual(store.revision, revision)
+            XCTAssertEqual(store.message, message)
+            XCTAssertNil(preferences.rememberedAccess)
+        }
+    }
+
+    @MainActor
+    func testLockedKeychainPreservesPreferencesAndCanRestoreAfterUnlock() async {
+        let preferences = rememberedPreferences()
+        let original = preferences.rememberedAccess
+        let storage = MemoryKeyStore(key: dummyKeyA)
+        storage.failRead = true
+        let store = AccessStore(secureStore: storage, preferences: preferences, validator: { _ in })
+        XCTAssertFalse(store.hasAPIKey)
+        XCTAssertEqual(preferences.rememberedAccess, original)
+        await store.restoreSavedAccessIfNeeded()
+        XCTAssertEqual(store.snapshot, .publicOnly)
+        XCTAssertEqual(preferences.rememberedAccess, original)
+        XCTAssertFalse(store.message?.contains(dummyKeyA) == true)
+        storage.failRead = false
+        await store.restoreSavedAccessIfNeeded()
+        XCTAssertTrue(store.hasAPIKey)
+        XCTAssertTrue(store.isKeyVerified)
+        XCTAssertTrue(store.sensitiveEnabled)
+        XCTAssertEqual(preferences.rememberedAccess, original)
+    }
+
+    @MainActor
+    func testRestorationFingerprintsNormalizedLegacyKey() async {
+        let preferences = rememberedPreferences()
+        let storage = MemoryKeyStore(key: " \n\t\(dummyKeyA)\r\n ")
+        let store = AccessStore(secureStore: storage, preferences: preferences,
+                                validator: { _ in throw WallhavenAPIError.offline })
+        await store.restoreSavedAccessIfNeeded()
+        XCTAssertEqual(store.snapshot.apiKey, dummyKeyA)
+        XCTAssertTrue(store.isKeyVerified)
+        XCTAssertTrue(store.sensitiveEnabled)
+        XCTAssertEqual(storage.saveCount, 0)
+    }
+
+    @MainActor
+    func testInjectedSecureStoreDefaultsToIsolatedMemoryPreferences() async {
+        let storage = MemoryKeyStore(key: dummyKeyA)
+        let first = AccessStore(secureStore: storage, validator: { _ in })
+        await first.validateSavedKey()
+        first.setSensitiveEnabled(true)
+        let second = AccessStore(secureStore: storage, validator: { _ in throw WallhavenAPIError.offline })
+        await second.restoreSavedAccessIfNeeded()
+        XCTAssertFalse(second.isKeyVerified)
+        XCTAssertFalse(second.sensitiveEnabled)
+        XCTAssertTrue(first.sensitiveEnabled)
+    }
+
+    @MainActor
+    func testArbitraryRevalidationErrorPreservesGrantAndNeverEchoesDescription() async {
+        let preferences = rememberedPreferences()
+        let original = preferences.rememberedAccess
+        let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                validator: { _ in throw SecretBearingTestError() })
+        await store.restoreSavedAccessIfNeeded()
+        XCTAssertTrue(store.isKeyVerified)
+        XCTAssertTrue(store.sensitiveEnabled)
+        XCTAssertEqual(preferences.rememberedAccess, original)
+        XCTAssertFalse(store.message?.contains(dummyKeyA) == true)
+        XCTAssertFalse(store.message?.contains(dummyKeyB) == true)
+        XCTAssertFalse(store.message?.contains("Simulated untrusted error") == true)
+        XCTAssertNil(store.authorizationNotice)
+    }
+
+    @MainActor
+    func testDisableBeforeRestoreCannotUpgradeUnknownVersionGrant() async {
+        let preferences = MemoryAccessPreferences(rememberedAccess: RememberedAccess(
+            version: 99, keyFingerprint: APIKeyFingerprint.make(for: dummyKeyA),
+            isKeyVerified: true, sensitiveConsent: true))
+        let store = AccessStore(secureStore: MemoryKeyStore(key: dummyKeyA), preferences: preferences,
+                                validator: { _ in throw WallhavenAPIError.offline })
+        store.setSensitiveEnabled(false)
+        await store.restoreSavedAccessIfNeeded()
+        XCTAssertFalse(store.isKeyVerified)
+        XCTAssertFalse(store.sensitiveEnabled)
+        XCTAssertNil(preferences.rememberedAccess)
+    }
+
+    @MainActor
+    func testUnlockWithConsentOffStillChangesCredentialRevision() async {
+        let preferences = rememberedPreferences(consent: false)
+        let storage = MemoryKeyStore(key: dummyKeyA)
+        storage.failRead = true
+        let store = AccessStore(secureStore: storage, preferences: preferences,
+                                validator: { _ in throw WallhavenAPIError.offline })
+        let revision = store.revision
+        storage.failRead = false
+        await store.restoreSavedAccessIfNeeded()
+        XCTAssertTrue(store.isKeyVerified)
+        XCTAssertFalse(store.sensitiveEnabled)
+        XCTAssertEqual(store.snapshot.apiKey, dummyKeyA)
+        XCTAssertNotEqual(store.revision, revision)
+    }
+
+    @MainActor
+    private func rememberedPreferences(for key: String = dummyKeyA, consent: Bool = true) -> MemoryAccessPreferences {
+        MemoryAccessPreferences(rememberedAccess: RememberedAccess(
+            keyFingerprint: APIKeyFingerprint.make(for: key), isKeyVerified: true, sensitiveConsent: consent))
     }
 
     private func fixture(purity: String) -> Wallpaper {

@@ -12,8 +12,9 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
+        ScrollView {
+            VStack(spacing: 24) {
+            QibiGlassSection("") {
                 HStack(spacing: 16) {
                     Image(systemName: "mountain.2.fill")
                         .font(.system(size: 30))
@@ -30,46 +31,63 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 8)
             }
-            Section("Wallhaven") {
+            QibiGlassSection("Wallhaven") {
                 NavigationLink {
                     APIKeySettingsView()
                 } label: {
-                    Label("API Key 与内容", systemImage: "key")
+                    settingsLinkLabel("API Key 与内容", symbol: "key")
                 }
+                .accessibilityIdentifier("settings.apiKey")
+                Divider()
+                NavigationLink {
+                    ConnectionDiagnosticsView()
+                } label: {
+                    settingsLinkLabel("连接诊断", symbol: "network")
+                }
+                .accessibilityIdentifier("settings.connectionDiagnostics")
+                Text("分别检查公共图库、图片 CDN 与密钥授权；诊断报告不包含密钥。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
-            Section("外观") {
+            QibiGlassSection("外观") {
                 Picker("界面主题", selection: $appearance) {
                     Text("跟随系统").tag(0)
                     Text("浅色").tag(1)
                     Text("深色").tag(2)
                 }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings.appearance")
             }
-            Section {
+            QibiGlassSection("本地数据", footer: "收藏不是图片备份，也不会与原应用或 Wallhaven 账号同步。卸载应用会移除本机收藏。保存到相册的图片不受影响。") {
                 LabeledContent("可显示的本机收藏", value: "\(favorites.wallpapers.filter { access.snapshot.canView($0) }.count) 张")
+                Divider()
                 Button("清空本机收藏", role: .destructive) { confirmsClear = true }
                     .disabled(favorites.wallpapers.isEmpty)
-            } header: {
-                Text("本地数据")
-            } footer: {
-                Text("收藏不是图片备份，也不会与原应用或 Wallhaven 账号同步。卸载应用会移除本机收藏。保存到相册的图片不受影响。")
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("settings.clearFavorites")
             }
-            Section("帮助") {
+            QibiGlassSection("帮助") {
                 NavigationLink {
                     HelpView()
                 } label: {
-                    Label("使用与隐私", systemImage: "questionmark.circle")
+                    settingsLinkLabel("使用与隐私", symbol: "questionmark.circle")
                 }
+                .accessibilityIdentifier("settings.help")
+                Divider()
                 Link(destination: URL(string: UIApplication.openSettingsURLString)!) {
                     Label("管理照片与网络权限", systemImage: "gear")
+                        .frame(minHeight: 44)
                 }
                 Link(destination: URL(string: "https://wallhaven.cc")!) {
                     Label("访问 Wallhaven 原站", systemImage: "globe")
+                        .frame(minHeight: 44)
                 }
                 Link(destination: URL(string: "https://github.com/Louisvuittonty/qibi-wallpapers")!) {
                     Label("查看项目源码", systemImage: "curlybraces")
+                        .frame(minHeight: 44)
                 }
             }
-            Section {
+            QibiGlassSection("关于栖壁") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("无内购 · 无广告 · 可选 API Key")
                         .font(.subheadline.weight(.medium))
@@ -80,7 +98,13 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 4)
             }
+            }
+            .padding(18)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
         }
+        .buttonStyle(.plain)
+        .background { QibiCanvas() }
         .navigationTitle("设置")
         .confirmationDialog("清空全部本机收藏？", isPresented: $confirmsClear, titleVisibility: .visible) {
             Button("清空收藏", role: .destructive) { favorites.removeAll() }
@@ -88,6 +112,21 @@ struct SettingsView: View {
         } message: {
             Text("此操作无法撤销，不会删除已经保存到相册的图片。")
         }
+    }
+
+    private func settingsLinkLabel(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .foregroundStyle(QibiTheme.accent)
+                .frame(width: 24)
+            Text(title).foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
@@ -104,7 +143,7 @@ private struct HelpView: View {
                 Text("预览图会按屏幕缩小以节省内存；保存到相册的是原站提供的原图。")
             }
             Section("网络与访问限制") {
-                Text("默认访客浏览 SFW，不发送 API Key。成年用户可在「设置 → API Key 与内容」保存并验证自己的 Wallhaven 密钥，确认开启后再在发现页选择所需分级。每次重新启动需要重新验证并开启，本应用不会绕过原站权限。")
+                Text("默认访客浏览 SFW，不发送 API Key。成年用户可在「设置 → API Key 与内容」保存并验证自己的 Wallhaven 密钥，主动确认允许敏感内容后选择所需分级。本机会记住授权选择与发现页筛选；重新启动会自动恢复并复核，授权不可用时仅显示 SFW，不需要手动重新开启。本应用不会绕过原站权限。")
                 Text("网络、原站维护或限流可能影响加载。官方 API 当前限额为每分钟 45 次；收到提示后请稍后重试。关闭敏感访问后，相关收藏会隐藏但不会被删除。")
                 Text("收藏记录在本机，即使断网也能查看允许显示的列表，但图片并不保证离线可用。")
             }

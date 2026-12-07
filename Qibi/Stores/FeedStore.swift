@@ -36,17 +36,19 @@ final class FeedStore: ObservableObject {
 
     func reload(query: String, kind: FeedKind, filters: SearchFilters,
                 access: APIAccess = .publicOnly) async {
-        let accessChanged = configuration.map {
-            $0.access != access || $0.filters.purity != filters.purity
+        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selectionChanged = configuration.map {
+            $0.access != access || $0.filters != filters || $0.kind != kind || $0.query != normalizedQuery
         } ?? false
         requestTask?.cancel()
         generation = UUID()
-        if accessChanged {
-            // Do this before suspending: a failed or late request cannot retain sensitive data.
+        if selectionChanged {
+            // Old results must not masquerade as results for a different search/filter.
+            // Clear before suspending so failed and late responses cannot retain them.
             wallpapers = []
             total = 0
         }
-        configuration = Configuration(query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+        configuration = Configuration(query: normalizedQuery,
                                       kind: kind, filters: filters, access: access,
                                       seed: kind == .random ? seedGenerator() : nil)
         nextPage = 1

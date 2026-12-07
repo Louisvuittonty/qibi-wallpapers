@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pick an installed, available iPhone simulator on iOS 17+, then run hosted XCTest.
+# Pick an installed, available iPhone simulator on iOS 26.x, then run hosted XCTest.
 set -Eeuo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,7 +28,7 @@ versions = {}
 for runtime in runtimes:
     if runtime.get('isAvailable') and '.iOS-' in runtime['identifier']:
         version = tuple(int(n) for n in runtime['version'].split('.'))
-        if version >= (17, 0):
+        if version >= (26, 0) and version < (27, 0):
             versions[runtime['identifier']] = version
 candidates = []
 for runtime, devices in json.loads((log / 'simulator-devices.json').read_text())['devices'].items():
@@ -42,7 +42,7 @@ requested = os.environ.get('SIMULATOR_UDID')
 if requested:
     candidates = [device for device in candidates if device['udid'] == requested]
 if not candidates:
-    raise SystemExit('No available iPhone simulator on iOS 17+. Install an iOS runtime in Xcode Settings > Components. '
+    raise SystemExit('No available iPhone simulator on iOS 26.x. Install an iOS runtime in Xcode Settings > Components. '
                      'SIMULATOR_UDID, if set, must identify an available iPhone.')
 chosen = max(candidates, key=lambda d: (d['version'], d['state'] == 'Booted', d['name'], d['udid']))
 (log / 'simulator-selection.json').write_text(json.dumps(chosen, indent=2) + '\n')

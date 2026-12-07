@@ -8,6 +8,71 @@ private let offlineAPIKey = "QibiDummyKeyForOfflineTests0001"
 private let replacementAPIKey = "QibiDummyKeyForOfflineTests0002"
 
 final class APIKeyTests: XCTestCase {
+    @MainActor
+    func testDiagnosticsUsesOnlyPublicImageAndRedactsAllRequests() async throws {
+        let requests = KeyTestBox<[URLRequest]>([])
+        let images = KeyTestBox<[URL]>([])
+        let harness = AuthHTTPHarness { request in
+            requests.update { $0.append(request) }
+            let path = request.url!.path
+            let data: Data
+            if path == "/api/v1/settings" { data = AuthFixture.settingsData }
+            else if path.contains("/w/") { data = try AuthFixture.detailData(AuthFixture.wallpaper()) }
+            else {
+                let purity = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?
+                    .first { $0.name == "purity" }?.value
+                data = try AuthFixture.searchData(AuthFixture.page(purity: purity == "001" ? "nsfw" : "sfw"))
+            }
+            return (AuthFixture.response(request), data)
+        }
+        let diagnostics = ConnectionDiagnostics(api: harness.api, imageCheck: { url in images.update { $0.append(url) } })
+        let failure = await diagnostics.run(access: APIAccess(apiKey: offlineAPIKey, allowsSensitive: true))
+        XCTAssertNil(failure)
+        XCTAssertEqual(diagnostics.checks.count, 5)
+        XCTAssertEqual(images.read().count, 1)
+        XCTAssertEqual(requests.read().count, 4)
+        XCTAssertNil(requests.read()[0].value(forHTTPHeaderField: "X-API-Key"))
+        XCTAssertNil(requests.read()[1].value(forHTTPHeaderField: "X-API-Key"))
+        XCTAssertEqual(requests.read()[2].value(forHTTPHeaderField: "X-API-Key"), offlineAPIKey)
+        XCTAssertFalse(diagnostics.report.contains(offlineAPIKey))
+        XCTAssertFalse(diagnostics.report.contains("fixtures.invalid"))
+        XCTAssertFalse(diagnostics.report.contains("aaaaaa"))
+        XCTAssertNotNil(diagnostics.completedAt)
+        XCTAssertFalse(diagnostics.isRunning)
+    }
+
+    @MainActor
+    func testDiagnosticsDoesNotRequestSensitiveMetadataWithoutConsent() async throws {
+        let requests = KeyTestBox<[URLRequest]>([])
+        let harness = AuthHTTPHarness { request in
+            requests.update { $0.append(request) }
+            let data: Data
+            if request.url!.path == "/api/v1/settings" { data = AuthFixture.settingsData }
+            else if request.url!.path.contains("/w/") { data = try AuthFixture.detailData(AuthFixture.wallpaper()) }
+            else { data = try AuthFixture.searchData(AuthFixture.page()) }
+            return (AuthFixture.response(request), data)
+        }
+        let diagnostics = ConnectionDiagnostics(api: harness.api, imageCheck: { _ in })
+        _ = await diagnostics.run(access: APIAccess(apiKey: offlineAPIKey))
+        XCTAssertEqual(requests.read().count, 3)
+        XCTAssertFalse(requests.read().contains { $0.url!.absoluteString.contains("purity=001") })
+    }
+
+    @MainActor
+    func testDiagnosticErrorsNeverExposeArbitraryErrorDescriptions() {
+        let error = NSError(domain: offlineAPIKey, code: 9,
+                            userInfo: [NSLocalizedDescriptionKey: offlineAPIKey + " https://example.invalid/private"])
+        let message = ConnectionDiagnostics.safeMessage(error)
+        XCTAssertFalse(message.contains(offlineAPIKey))
+        XCTAssertFalse(message.contains("example.invalid"))
+    }
+
+    func testValidationAcceptsObservedOfficialSettingsShape() async throws {
+        // Only the public schema is reproduced; no actual account, key or image metadata.
+        let data = Data(#"{"data":{"thumb_size":"small","per_page":"24","purity":["sfw","sketchy"],"categories":["general","anime","people"]}}"#.utf8)
+        let harness = AuthHTTPHarness { request in (AuthFixture.response(request), data) }
+        try await harness.api.validateAPIKey(offlineAPIKey)
+    }
     func testPurityFiltersAreExplicitAndRejectUnknownMetadata() {
         XCTAssertEqual(PurityFilter.allCases.map(\.apiValue), ["100", "110", "001", "111"])
         XCTAssertEqual(SearchFilters().purity, .sfw)

@@ -54,10 +54,15 @@ struct WallpaperDetailView: View {
         .environment(\.colorScheme, .dark)
         .navigationTitle("壁纸预览")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
+        // Let the iOS 26 navigation bar use its native Liquid Glass appearance.
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .safeAreaInset(edge: .bottom, spacing: 0) { if canDisplay { actionBar } }
+        .safeAreaInset(edge: .bottom, spacing: 8) {
+            if canDisplay {
+                actionBar
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+            }
+        }
         .task(id: "\(wallpaper.id)|\(detailRetry)|\(access.revision)") { await loadDetail() }
         .onChange(of: access.revision) { _, _ in
             saveTask?.cancel()
@@ -85,7 +90,7 @@ struct WallpaperDetailView: View {
                     sourceSection
                     Text("预览已优化内存占用，保存时下载原图。图片版权归原作者所有；其他用途请先确认授权。")
                         .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(.white.opacity(0.7))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 18)
@@ -154,7 +159,7 @@ struct WallpaperDetailView: View {
             let swatches = current.colors.compactMap(Self.swatch)
             if !swatches.isEmpty {
                 HStack(spacing: 7) {
-                    Text("主要色彩").font(.subheadline).foregroundStyle(.white.opacity(0.55))
+                    Text("主要色彩").font(.subheadline).foregroundStyle(.white.opacity(0.7))
                     Spacer()
                     ForEach(Array(swatches.prefix(8).enumerated()), id: \.offset) { _, color in
                         Circle().fill(color).frame(width: 20, height: 20)
@@ -203,7 +208,7 @@ struct WallpaperDetailView: View {
                         Label("打开外部图片来源", systemImage: "safari")
                         Text(sourceURL.host ?? "外部网站")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(.white.opacity(0.7))
                     }
                     .frame(minHeight: 44)
                 }
@@ -211,7 +216,7 @@ struct WallpaperDetailView: View {
             } else {
                 Text("暂无可安全打开的外部来源链接。")
                     .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(.white.opacity(0.7))
             }
         }
     }
@@ -241,6 +246,7 @@ struct WallpaperDetailView: View {
                                 symbol: favorites.contains(current) ? "heart.fill" : "heart")
                 }
                 .accessibilityHint("收藏记录仅保存在本机")
+                .accessibilityIdentifier("detail.favorite")
                 Button {
                     guard canDisplay, saveTask == nil, !photoSaver.isSaving else { return }
                     let selected = current
@@ -257,11 +263,13 @@ struct WallpaperDetailView: View {
                 }
                 .disabled(photoSaver.isSaving)
                 .accessibilityHint("点击后才申请照片添加权限，并将原图保存到系统相册")
+                .accessibilityIdentifier("detail.save")
                 if let originalURL {
                     ShareLink(item: originalURL) {
                         actionLabel("分享原站", symbol: "square.and.arrow.up")
                     }
                     .accessibilityHint("分享原站页面链接，不上传图片")
+                    .accessibilityIdentifier("detail.share")
                 } else {
                     actionLabel("无法分享", symbol: "square.and.arrow.up")
                         .foregroundStyle(.secondary)
@@ -270,11 +278,11 @@ struct WallpaperDetailView: View {
             .buttonStyle(.plain)
             .foregroundStyle(accent)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.08)).frame(height: 0.5) }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .qibiGlass(cornerRadius: 28)
+        .environment(\.colorScheme, .dark)
+        .accessibilityIdentifier("detail.actionBar")
     }
 
     private func actionLabel(_ text: String, symbol: String) -> some View {
@@ -294,7 +302,7 @@ struct WallpaperDetailView: View {
 
     private func infoRow(_ title: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(title).foregroundStyle(.white.opacity(0.55))
+            Text(title).foregroundStyle(.white.opacity(0.7))
             Spacer(minLength: 6)
             Text(value).multilineTextAlignment(.trailing).textSelection(.enabled)
         }

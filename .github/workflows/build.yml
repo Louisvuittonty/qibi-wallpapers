@@ -21,19 +21,27 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Select Xcode 26.2 for native Liquid Glass
+        run: |
+          test -d /Applications/Xcode_26.2.app
+          sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
       - name: Regenerate deterministic project
         run: python3 scripts/generate_project.py
       - name: Run iPhone simulator XCTest
         run: bash scripts/test_simulator.sh
       - name: Build and validate unsigned device IPA
         run: bash scripts/build_unsigned.sh
+      - name: Capture real iOS 26 UI previews
+        run: python3 scripts/capture_previews.py
       - name: Upload unsigned IPA and SHA-256
         uses: actions/upload-artifact@v4
         with:
-          name: Qibi-1.1.0-unsigned
+          name: Qibi-1.2.0-unsigned
           path: |
-            dist/Qibi_1.1.0_unsigned.ipa
-            dist/Qibi_1.1.0_unsigned.ipa.sha256
+            dist/Qibi_1.2.0_unsigned.ipa
+            dist/Qibi_1.2.0_unsigned.ipa.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Upload diagnostics, including on failure

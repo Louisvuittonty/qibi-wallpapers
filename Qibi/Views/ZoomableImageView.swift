@@ -28,10 +28,11 @@ struct ZoomableImageView: View {
                     Spacer()
                     Text("双指缩放 · 双击切换")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.vertical, 8)
+                        .qibiGlass(cornerRadius: 22)
+                        .environment(\.colorScheme, .dark)
                         .padding(12)
                 }
                 .allowsHitTesting(false)
@@ -179,23 +180,23 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
 
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
         if zoomScale > minimumZoomScale * 1.05 {
-            setZoomScale(minimumZoomScale, animated: true)
+            setZoomScale(minimumZoomScale, animated: !UIAccessibility.isReduceMotionEnabled)
         } else {
             let scale = min(maximumZoomScale, minimumZoomScale * 2.5)
             let point = gesture.location(in: imageView)
             let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
             zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
-                            width: size.width, height: size.height), animated: true)
+                            width: size.width, height: size.height), animated: !UIAccessibility.isReduceMotionEnabled)
         }
     }
 
     @objc private func qibiAccessibilityZoomIn() -> Bool {
-        setZoomScale(min(maximumZoomScale, zoomScale * 2), animated: true)
+        setZoomScale(min(maximumZoomScale, zoomScale * 2), animated: !UIAccessibility.isReduceMotionEnabled)
         return true
     }
 
     @objc private func qibiAccessibilityZoomOut() -> Bool {
-        setZoomScale(minimumZoomScale, animated: true)
+        setZoomScale(minimumZoomScale, animated: !UIAccessibility.isReduceMotionEnabled)
         return true
     }
 }

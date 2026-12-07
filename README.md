@@ -16,22 +16,28 @@
 - 按需申请相册“仅添加”权限，保存原站原图，单张最大 50 MiB。
 - 分享原站链接；浅色、深色和跟随系统主题。
 - 中文错误提示与重试，不绕过原站限流或内容限制。
-- **1.1.0：可选 Wallhaven API Key、原站验证和内容分级筛选。**
+- 可选 Wallhaven API Key、原站验证和内容分级筛选。
+- **1.2.0：记住已验证授权与内容分级、iOS 26 原生液态玻璃、分阶段连接诊断。**
 
 ## 使用密钥和 NSFW 筛选
 
-1. 在 [Wallhaven 官方账户设置](https://wallhaven.cc/settings/api) 获取你自己的 API Key，不要把密钥发送到聊天或提交到仓库。
-2. 在栖壁「设置 → API Key 与内容」保存到钥匙串，再点「验证已保存的 API Key」。验证仅访问账户设置接口，不读取图片，不应用原站默认筛选。
+1. 在 [Wallhaven 官方账户设置](https://wallhaven.cc/settings/api) 获取自己的 API Key，不要发送到聊天或提交到仓库。
+2. 在栖壁「设置 → API Key 与内容」保存到钥匙串；保存后自动验证，也可手动点验证。验证仅访问账户设置接口，不读取图片，不应用原站默认筛选。
 3. 在同一页面确认成年且当地允许后开启敏感内容；到「发现 → 筛选 → 内容级别」选择 **成人 · NSFW**，也可按需选择 SFW + Sketchy 或全部，再点「应用」。
 
-默认仍为 SFW，访客浏览不需要密钥。每次冷启动只保留密钥，须重新验证、确认和选分级。关闭访问、替换或删除密钥会隐藏这类内容，保留收藏记录。服务器拒绝已授权的请求时也会关闭敏感访问。内容分级以 Wallhaven 为准；本应用不绕过原站权限或当地限制。
+默认仍为 SFW，访客浏览不需要密钥。首次验证和确认后，本机会记住授权及上次选择的内容分级；重启不再要求手动重新验证、开启。后台复验不会因临时网络错误删除已记住的选择。关闭访问、替换或删除密钥会隐藏这类内容，保留收藏记录；原站明确拒绝授权时会暂停访问。内容分级以 Wallhaven 为准，本应用不绕过原站权限或当地限制。
 
 不提供注册、账号密码登录、上传、云同步、小组件或自动设置系统壁纸。
+
+### 无法使用时
+
+打开「设置 → 连接诊断」，点击开始检查，再分享脱敏报告。它会分别检查公开图库、详情、SFW 图片 CDN、已保存密钥以及已获准的 NSFW 列表元数据；不下载 NSFW 图片，不在报告中包含密钥、账号资料或图片链接。公开 API 成功不代表图片 CDN 或设备网络也正常，重签工具的钥匙串权限也需分别确认。
 
 ## 运行要求
 
 - iPhone / iPad：iOS / iPadOS 17.0 或更新。
-- 构建：macOS + Xcode 16 或更新，Python 3。
+- 构建：macOS + Xcode 26.2 或更新，Python 3；CI 固定 Xcode 26.2。
+- iOS 26 使用系统原生 Liquid Glass；iOS 17/18 使用系统材质兼容外观。
 - 不依赖 CocoaPods、Swift Package Manager 包或 XcodeGen。
 - 普通 iPhone 上安装必须由使用者自行签名；“未签名”不代表免签安装。
 
@@ -42,7 +48,7 @@ python3 scripts/generate_project.py
 bash scripts/build_unsigned.sh
 ```
 
-成功后生成 `dist/Qibi_1.1.0_unsigned.ipa`。脚本明确关闭代码签名；不用开发者证书、描述文件或 Apple ID，也不执行签名导出。
+成功后生成 `dist/Qibi_1.2.0_unsigned.ipa`。脚本明确关闭代码签名；不用开发者证书、描述文件或 Apple ID，也不执行签名导出。
 
 Xcode 中也可以打开 `Qibi.xcodeproj`，选择 `Qibi` scheme。若要自行签名安装，请自行设置唯一 Bundle Identifier 和开发团队；不要把证书或私钥提交到仓库。
 
@@ -62,7 +68,7 @@ Qibi/
   Stores/               分页状态与本地收藏
   Views/                原生 SwiftUI 界面
   Resources/            独立图标、权限说明、隐私清单
-Tests/                  离线 XCTest
+Tests/                  离线 XCTest + 无密钥 SFW 实网集成测试
 scripts/                工程生成、测试与打包脚本
 .github/workflows/      macOS CI
 ```

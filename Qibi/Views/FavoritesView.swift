@@ -63,7 +63,8 @@ struct FavoritesView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(QibiTheme.canvas)
+        .background { QibiCanvas() }
         .navigationTitle("收藏")
+        .accessibilityIdentifier("favorites.screen")
     }
 }
