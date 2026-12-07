@@ -126,8 +126,8 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
         imageView.accessibilityTraits = .image
         imageView.accessibilityHint = "可通过辅助操作放大或还原图片。"
         imageView.accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: "放大预览", target: self, selector: #selector(accessibilityZoomIn)),
-            UIAccessibilityCustomAction(name: "还原预览", target: self, selector: #selector(accessibilityZoomOut))
+            UIAccessibilityCustomAction(name: "放大预览", target: self, selector: #selector(qibiAccessibilityZoomIn)),
+            UIAccessibilityCustomAction(name: "还原预览", target: self, selector: #selector(qibiAccessibilityZoomOut))
         ]
         addSubview(imageView)
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
@@ -189,12 +189,12 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
         }
     }
 
-    @objc private func accessibilityZoomIn() -> Bool {
+    @objc private func qibiAccessibilityZoomIn() -> Bool {
         setZoomScale(min(maximumZoomScale, zoomScale * 2), animated: true)
         return true
     }
 
-    @objc private func accessibilityZoomOut() -> Bool {
+    @objc private func qibiAccessibilityZoomOut() -> Bool {
         setZoomScale(minimumZoomScale, animated: true)
         return true
     }
