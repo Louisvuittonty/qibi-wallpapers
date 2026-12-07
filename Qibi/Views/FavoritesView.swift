@@ -2,12 +2,18 @@ import SwiftUI
 
 struct FavoritesView: View {
     @EnvironmentObject private var favorites: FavoritesStore
+    @EnvironmentObject private var access: AccessStore
     @State private var search = ""
+
+    private var visible: [Wallpaper] {
+        let policy = access.snapshot
+        return favorites.wallpapers.filter { policy.canView($0) }
+    }
 
     private var filtered: [Wallpaper] {
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return favorites.wallpapers }
-        return favorites.wallpapers.filter {
+        guard !term.isEmpty else { return visible }
+        return visible.filter {
             $0.id.localizedCaseInsensitiveContains(term) ||
             $0.resolution.localizedCaseInsensitiveContains(term) ||
             $0.category.localizedCaseInsensitiveContains(term) ||
@@ -17,11 +23,14 @@ struct FavoritesView: View {
 
     var body: some View {
         Group {
-            if favorites.wallpapers.isEmpty {
+            if visible.isEmpty {
                 ContentUnavailableView {
-                    Label("把喜欢的风景留下", systemImage: "heart")
+                    Label(favorites.wallpapers.isEmpty ? "把喜欢的风景留下" : "没有当前可显示的收藏",
+                          systemImage: favorites.wallpapers.isEmpty ? "heart" : "lock.shield")
                 } description: {
-                    Text("打开一张壁纸，点一下爱心即可收藏。\n收藏保存在本机，不需要登录。")
+                    Text(favorites.wallpapers.isEmpty
+                         ? "打开一张壁纸，点一下爱心即可收藏。\n收藏保存在本机，不需要登录。"
+                         : "部分收藏因内容授权而隐藏，记录没有删除。")
                 }
             } else {
                 ScrollView {
@@ -29,7 +38,7 @@ struct FavoritesView: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text("我的风景集").font(.title3.weight(.semibold))
                             Spacer()
-                            Text("\(favorites.wallpapers.count) 张")
+                            Text("\(visible.count) 张")
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }

@@ -57,11 +57,43 @@ enum AspectRatioFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum PurityFilter: String, CaseIterable, Identifiable, Sendable {
+    case sfw, sfwAndSketchy, nsfw, all
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .sfw: return "安全 · SFW"
+        case .sfwAndSketchy: return "安全与敏感 · SFW + Sketchy"
+        case .nsfw: return "成人 · NSFW"
+        case .all: return "全部内容"
+        }
+    }
+    var apiValue: String {
+        switch self {
+        case .sfw: return "100"
+        case .sfwAndSketchy: return "110"
+        case .nsfw: return "001"
+        case .all: return "111"
+        }
+    }
+    var requiresSensitiveAccess: Bool { self != .sfw }
+
+    func includes(_ purity: String) -> Bool {
+        switch purity.lowercased() {
+        case "sfw": return self == .sfw || self == .sfwAndSketchy || self == .all
+        case "sketchy": return self == .sfwAndSketchy || self == .all
+        case "nsfw": return self == .nsfw || self == .all
+        default: return false
+        }
+    }
+}
+
 struct SearchFilters: Equatable, Sendable {
     var category: WallpaperCategory = .all
     var minimum: MinimumResolution = .any
     var ratio: AspectRatioFilter = .any
-    var isActive: Bool { category != .all || minimum != .any || ratio != .any }
+    var purity: PurityFilter = .sfw
+    var isActive: Bool { category != .all || minimum != .any || ratio != .any || purity != .sfw }
 }
 
 struct SearchPage: Decodable, Sendable {

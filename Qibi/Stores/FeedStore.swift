@@ -6,6 +6,7 @@ final class FeedStore: ObservableObject {
     @Published private(set) var wallpapers: [Wallpaper] = []
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
+    private(set) var apiError: WallhavenAPIError?
     @Published private(set) var hasMore = true
     @Published private(set) var total = 0
 
@@ -21,6 +22,7 @@ final class FeedStore: ObservableObject {
         let query: String
         let kind: FeedKind
         let filters: SearchFilters
+        let access: APIAccess
         var seed: String?
     }
 
@@ -32,17 +34,42 @@ final class FeedStore: ObservableObject {
         self.seedGenerator = seedGenerator
     }
 
-    func reload(query: String, kind: FeedKind, filters: SearchFilters) async {
+    func reload(query: String, kind: FeedKind, filters: SearchFilters,
+                access: APIAccess = .publicOnly) async {
+        let accessChanged = configuration.map {
+            $0.access != access || $0.filters.purity != filters.purity
+        } ?? false
         requestTask?.cancel()
         generation = UUID()
+        if accessChanged {
+            // Do this before suspending: a failed or late request cannot retain sensitive data.
+            wallpapers = []
+            total = 0
+        }
         configuration = Configuration(query: query.trimmingCharacters(in: .whitespacesAndNewlines),
-                                      kind: kind, filters: filters,
+                                      kind: kind, filters: filters, access: access,
                                       seed: kind == .random ? seedGenerator() : nil)
         nextPage = 1
         replacing = true
         hasMore = true
-        // Keep the previous successful list and total until a replacement actually succeeds.
+        // Same-access/filter retries may keep the previous successful list until success.
         await fetchPage(generation: generation)
+    }
+
+    /// Allows a gate/key change to clear visible data immediately, even without a reload.
+    func clearForAccessChange() {
+        requestTask?.cancel()
+        requestTask = nil
+        generation = UUID()
+        configuration = nil
+        wallpapers = []
+        total = 0
+        nextPage = 1
+        replacing = true
+        hasMore = true
+        isLoading = false
+        apiError = nil
+        errorMessage = nil
     }
 
     func loadMore() async {
@@ -56,12 +83,18 @@ final class FeedStore: ObservableObject {
         let page = nextPage
         let shouldReplace = replacing
         isLoading = true
+        apiError = nil
         errorMessage = nil
         let api = api
         let task = Task<SearchPage, Error> {
             try Task.checkCancellation()
+            if config.filters.purity.requiresSensitiveAccess {
+                guard config.access.hasAPIKey else { throw WallhavenAPIError.missingAPIKey }
+                guard config.access.canAccessSensitive else { throw WallhavenAPIError.sensitiveAccessDisabled }
+            }
             let result = try await api.search(query: config.query, kind: config.kind,
-                                              filters: config.filters, page: page, seed: config.seed)
+                                              filters: config.filters, page: page, seed: config.seed,
+                                              access: config.access)
             try Task.checkCancellation()
             return result
         }
@@ -82,7 +115,9 @@ final class FeedStore: ObservableObject {
             // Cancellation is cooperative; this token also protects against non-cooperative services.
             guard token == generation else { return }
             guard response.meta.currentPage == page else { throw WallhavenAPIError.invalidResponse }
-            guard response.data.allSatisfy(\.isSFW) else { throw WallhavenAPIError.unsafeContent }
+            guard response.data.allSatisfy({
+                config.filters.purity.includes($0.purity) && config.access.canView($0)
+            }) else { throw WallhavenAPIError.unsafeContent }
             if config.kind == .random, let receivedSeed = response.meta.seed {
                 guard Wallpaper.isValidID(receivedSeed),
                       shouldReplace || receivedSeed == config.seed else {
@@ -105,7 +140,8 @@ final class FeedStore: ObservableObject {
             guard token == generation else { return }
             if error is CancellationError || Task.isCancelled
                 || (error as? URLError)?.code == .cancelled { return }
-            errorMessage = (error as? WallhavenAPIError)?.errorDescription ?? "加载失败，请稍后重试。"
+            apiError = error as? WallhavenAPIError
+            errorMessage = apiError?.errorDescription ?? "加载失败，请稍后重试。"
             // Do not advance nextPage or replace existing data on a failure.
         }
     }

@@ -3,12 +3,14 @@ import SwiftUI
 @main
 struct QibiApp: App {
     @StateObject private var favorites = FavoritesStore()
+    @StateObject private var access = AccessStore()
     @AppStorage("appearance") private var appearance = 0
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(favorites)
+                .environmentObject(access)
                 .tint(QibiTheme.accent)
                 .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
         }
@@ -17,17 +19,34 @@ struct QibiApp: App {
 
 private struct RootView: View {
     @EnvironmentObject private var favorites: FavoritesStore
+    @EnvironmentObject private var access: AccessStore
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedTab = 0
     @State private var storageError: String?
     @State private var showsStorageError = false
 
     var body: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
             NavigationStack { DiscoverView() }
+                .id(access.revision)
                 .tabItem { Label("发现", systemImage: "square.grid.2x2") }
+                .tag(0)
             NavigationStack { FavoritesView() }
+                .id(access.revision)
                 .tabItem { Label("收藏", systemImage: "heart") }
+                .tag(1)
             NavigationStack { SettingsView() }
                 .tabItem { Label("设置", systemImage: "slider.horizontal.3") }
+                .tag(2)
+        }
+        .overlay {
+            if access.sensitiveEnabled && scenePhase != .active {
+                ZStack {
+                    QibiTheme.canvas.ignoresSafeArea()
+                    Label("栖壁", systemImage: "lock.shield").font(.title2)
+                }
+                .accessibilityLabel("内容已隐藏")
+            }
         }
         .onAppear { showStorageError(favorites.errorMessage) }
         .onChange(of: favorites.errorMessage) { _, message in showStorageError(message) }

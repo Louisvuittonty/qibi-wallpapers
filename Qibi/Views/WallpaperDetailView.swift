@@ -4,6 +4,7 @@ import SwiftUI
 struct WallpaperDetailView: View {
     let wallpaper: Wallpaper
     @EnvironmentObject var favorites: FavoritesStore
+    @EnvironmentObject private var access: AccessStore
     @StateObject private var photoSaver = PhotoSaver()
     @State private var detailedWallpaper: Wallpaper?
     @State private var detailLoading = false
@@ -23,8 +24,52 @@ struct WallpaperDetailView: View {
     }
     private var originalURL: URL? { Self.externalURL(current.url.absoluteString) }
     private var sourceURL: URL? { Self.externalURL(current.source) }
+    // Sensitive previews need fresh authorization on the details endpoint before loading the image.
+    private var canDisplay: Bool {
+        let policy = access.snapshot
+        return policy.canView(wallpaper) && policy.canView(current)
+            && (wallpaper.isSFW || detailedWallpaper != nil)
+    }
 
     var body: some View {
+        Group {
+            if canDisplay {
+                preview
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    Label("敏感内容预览", systemImage: "lock.shield").font(.headline)
+                    Text(access.snapshot.canView(wallpaper)
+                         ? "原站确认访问授权后才会加载图片。"
+                         : "请先在设置中验证 API Key，并开启敏感内容。")
+                        .font(.subheadline)
+                    detailStatus
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(background.ignoresSafeArea())
+        .foregroundStyle(.white)
+        .tint(accent)
+        .environment(\.colorScheme, .dark)
+        .navigationTitle("壁纸预览")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) { if canDisplay { actionBar } }
+        .task(id: "\(wallpaper.id)|\(detailRetry)|\(access.revision)") { await loadDetail() }
+        .onChange(of: access.revision) { _, _ in
+            saveTask?.cancel()
+            detailedWallpaper = nil
+        }
+        .onDisappear {
+            // An already-started Photos transaction is allowed to finish.
+            saveTask?.cancel()
+        }
+    }
+
+    private var preview: some View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -50,21 +95,6 @@ struct WallpaperDetailView: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .background(background.ignoresSafeArea())
-        .foregroundStyle(.white)
-        .tint(accent)
-        .environment(\.colorScheme, .dark)
-        .navigationTitle("壁纸预览")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
-        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
-        .task(id: "\(wallpaper.id)|\(detailRetry)") { await loadDetail() }
-        .onDisappear {
-            // Cancels an unfinished network transfer. An already-started Photos write is allowed to finish.
-            saveTask?.cancel()
-        }
     }
 
     private var overview: some View {
@@ -75,7 +105,7 @@ struct WallpaperDetailView: View {
             HStack(spacing: 8) {
                 Text(categoryName(current.category))
                 Text("·").accessibilityHidden(true)
-                Text("安全内容")
+                Text(current.isSFW ? "安全 · SFW" : current.purity.lowercased() == "nsfw" ? "成人 · NSFW" : "敏感 · Sketchy")
                 Spacer()
                 Text("#\(current.id)").monospaced()
             }
@@ -206,17 +236,20 @@ struct WallpaperDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 8) {
-                Button { favorites.toggle(current) } label: {
+                Button { favorites.toggle(current, access: access.snapshot) } label: {
                     actionLabel(favorites.contains(current) ? "已收藏" : "收藏",
                                 symbol: favorites.contains(current) ? "heart.fill" : "heart")
                 }
-                .accessibilityHint("收藏仅保存在本机，不需要账号")
+                .accessibilityHint("收藏记录仅保存在本机")
                 Button {
-                    guard saveTask == nil, !photoSaver.isSaving else { return }
+                    guard canDisplay, saveTask == nil, !photoSaver.isSaving else { return }
                     let selected = current
+                    let revision = access.revision
                     saveTask = Task {
+                        defer { saveTask = nil }
+                        guard !Task.isCancelled, access.revision == revision,
+                              access.snapshot.canView(selected) else { return }
                         await photoSaver.save(selected)
-                        saveTask = nil
                     }
                 } label: {
                     actionLabel(photoSaver.isSaving ? "保存中…" : "保存原图",
@@ -301,25 +334,29 @@ struct WallpaperDetailView: View {
     }
 
     private func loadDetail() async {
+        let revision = access.revision
+        let policy = access.snapshot
+        guard policy.canView(wallpaper) else { return }
+        let requestAccess: APIAccess = wallpaper.isSFW ? .publicOnly : policy
         let token = UUID()
         detailRequest = token
         detailLoading = true
         detailError = nil
         defer { if detailRequest == token { detailLoading = false } }
         do {
-            let detail = try await WallhavenAPI.shared.detail(id: wallpaper.id)
+            let detail = try await WallhavenAPI.shared.detail(id: wallpaper.id, access: requestAccess)
             try Task.checkCancellation()
-            guard detailRequest == token else { return }
-            guard detail.id == wallpaper.id, detail.purity.lowercased() == "sfw" else {
-                detailError = "未能获取符合安全内容要求的详情，仍展示已有信息。"
-                return
-            }
+            guard detailRequest == token, access.revision == revision else { return }
+            guard access.snapshot.canView(detail) else { throw WallhavenAPIError.unsafeContent }
             detailedWallpaper = detail
         } catch {
-            guard !Task.isCancelled, detailRequest == token else { return }
-            let reason = (error as? LocalizedError)?.errorDescription
-                ?? "暂时无法补充完整详情，请稍后重试。"
-            detailError = reason + " 当前仍展示已有信息。"
+            guard !Task.isCancelled, detailRequest == token, access.revision == revision else { return }
+            let apiError = error as? WallhavenAPIError
+            if requestAccess.hasAPIKey {
+                access.reportAuthorizationFailure(apiError, for: revision)
+            }
+            let reason = apiError?.errorDescription ?? "暂时无法补充完整详情，请稍后重试。"
+            detailError = wallpaper.isSFW ? reason + " 当前仍展示已有信息。" : reason
         }
     }
 }

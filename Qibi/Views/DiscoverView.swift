@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DiscoverView: View {
     @StateObject private var feed = FeedStore()
+    @EnvironmentObject private var access: AccessStore
     @State private var draftQuery = ""
     @State private var query = ""
     @State private var kind: FeedKind = .latest
@@ -12,8 +13,14 @@ struct DiscoverView: View {
     private let suggestions = [("自然", "nature"), ("星空", "space"), ("极简", "minimalism"),
                                ("动漫", "anime"), ("城市", "city"), ("海岸", "sea")]
     private var requestID: String {
-        [query, kind.rawValue, filters.category.rawValue, filters.minimum.rawValue, filters.ratio.rawValue]
+        [query, kind.rawValue, filters.category.rawValue, filters.minimum.rawValue,
+         filters.ratio.rawValue, filters.purity.rawValue, access.revision.uuidString]
             .joined(separator: "\u{001F}")
+    }
+
+    private var visibleWallpapers: [Wallpaper] {
+        let policy = access.snapshot
+        return feed.wallpapers.filter { policy.canView($0) && filters.purity.includes($0.purity) }
     }
 
     var body: some View {
@@ -28,6 +35,9 @@ struct DiscoverView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                if let notice = access.authorizationNotice {
+                    InlineNotice(message: notice, symbol: "lock.shield")
+                }
                 resultsHeader
                 results
             }
@@ -131,7 +141,7 @@ struct DiscoverView: View {
                 Text(query.isEmpty ? kind.title + "发现" : "搜索结果")
                     .font(.headline)
                 if filters.isActive {
-                    Text([filters.category.title, filters.minimum.title, filters.ratio.title].joined(separator: " · "))
+                    Text([filters.category.title, filters.minimum.title, filters.ratio.title, filters.purity.title].joined(separator: " · "))
                         .font(.caption2)
                         .foregroundStyle(QibiTheme.accent)
                         .lineLimit(2)
@@ -142,7 +152,7 @@ struct DiscoverView: View {
                 }
             }
             Spacer()
-            if feed.isLoading && !feed.wallpapers.isEmpty {
+            if feed.isLoading && !visibleWallpapers.isEmpty {
                 ProgressView().controlSize(.small)
             } else if kind == .random && query.isEmpty {
                 Button {
@@ -159,13 +169,13 @@ struct DiscoverView: View {
     }
 
     @ViewBuilder private var results: some View {
-        if feed.wallpapers.isEmpty && feed.isLoading {
+        if visibleWallpapers.isEmpty && feed.isLoading {
             VStack(spacing: 16) {
                 ProgressView()
                 Text("正在寻找风景…").font(.subheadline).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 260)
-        } else if feed.wallpapers.isEmpty, let error = feed.errorMessage {
+        } else if visibleWallpapers.isEmpty, let error = feed.errorMessage {
             ContentUnavailableView {
                 Label("暂时没连上图库", systemImage: "wifi.exclamationmark")
             } description: {
@@ -173,7 +183,7 @@ struct DiscoverView: View {
             } actions: {
                 Button("重新加载") { Task { await refresh() } }.buttonStyle(.borderedProminent)
             }
-        } else if feed.wallpapers.isEmpty {
+        } else if visibleWallpapers.isEmpty {
             ContentUnavailableView {
                 Label("还没有找到这处风景", systemImage: "magnifyingglass")
             } description: {
@@ -189,13 +199,13 @@ struct DiscoverView: View {
         } else {
             if let error = feed.errorMessage {
                 InlineNotice(message: error)
-                Button("重试当前请求") { Task { await feed.loadMore() } }
+                Button("重试当前请求") { Task { await paginate() } }
                     .font(.subheadline)
             }
-            WallpaperGrid(wallpapers: feed.wallpapers)
+            WallpaperGrid(wallpapers: visibleWallpapers)
             if feed.hasMore {
                 Button {
-                    Task { await feed.loadMore() }
+                    Task { await paginate() }
                 } label: {
                     HStack(spacing: 10) {
                         if feed.isLoading { ProgressView().controlSize(.small) }
@@ -227,6 +237,24 @@ struct DiscoverView: View {
     }
 
     private func refresh() async {
-        await feed.reload(query: query, kind: kind, filters: filters)
+        let revision = access.revision
+        let snapshot = access.snapshot
+        var effectiveFilters = filters
+        if !snapshot.canAccessSensitive { effectiveFilters.purity = .sfw }
+        // Public browsing remains available without sending a saved or revoked key.
+        let requestAccess = effectiveFilters.purity.requiresSensitiveAccess ? snapshot : .publicOnly
+        await feed.reload(query: query, kind: kind, filters: effectiveFilters, access: requestAccess)
+        if !Task.isCancelled && requestAccess.hasAPIKey {
+            access.reportAuthorizationFailure(feed.apiError, for: revision)
+        }
+    }
+
+    private func paginate() async {
+        let revision = access.revision
+        let restricted = filters.purity.requiresSensitiveAccess && access.snapshot.canAccessSensitive
+        await feed.loadMore()
+        if !Task.isCancelled && restricted {
+            access.reportAuthorizationFailure(feed.apiError, for: revision)
+        }
     }
 }

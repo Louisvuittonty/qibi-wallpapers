@@ -11,10 +11,11 @@ enum QibiTheme {
 struct WallpaperGrid: View {
     let wallpapers: [Wallpaper]
     @EnvironmentObject private var favorites: FavoritesStore
+    @EnvironmentObject private var access: AccessStore
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 152, maximum: 240), spacing: 14)], spacing: 18) {
-            ForEach(wallpapers) { wallpaper in
+            ForEach(wallpapers.filter { access.snapshot.canView($0) }) { wallpaper in
                 NavigationLink {
                     WallpaperDetailView(wallpaper: wallpaper)
                 } label: {
@@ -23,7 +24,7 @@ struct WallpaperGrid: View {
                 .buttonStyle(.plain)
                 .contextMenu {
                     Button {
-                        favorites.toggle(wallpaper)
+                        favorites.toggle(wallpaper, access: access.snapshot)
                     } label: {
                         Label(favorites.contains(wallpaper) ? "取消收藏" : "加入收藏",
                               systemImage: favorites.contains(wallpaper) ? "heart.slash" : "heart")
@@ -56,6 +57,17 @@ private struct WallpaperCard: View {
                         .foregroundStyle(.white)
                         .padding(8)
                         .background(.black.opacity(0.35), in: Circle())
+                        .padding(9)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if !wallpaper.isSFW {
+                    Text(wallpaper.purity.lowercased() == "nsfw" ? "NSFW" : "Sketchy")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.72), in: Capsule())
                         .padding(9)
                 }
             }

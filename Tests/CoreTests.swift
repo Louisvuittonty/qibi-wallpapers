@@ -397,12 +397,12 @@ private actor QueueAPI: WallhavenServing {
     private var calls: [Call] = []
     init(_ queue: [Result<SearchPage, WallhavenAPIError>]) { self.queue = queue }
     func search(query: String, kind: FeedKind, filters: SearchFilters,
-                page: Int, seed: String?) async throws -> SearchPage {
+                page: Int, seed: String?, access: APIAccess) async throws -> SearchPage {
         calls.append(Call(query: query, page: page, seed: seed))
         guard !queue.isEmpty else { throw WallhavenAPIError.invalidResponse }
         return try queue.removeFirst().get()
     }
-    func detail(id: String) async throws -> Wallpaper { throw WallhavenAPIError.notFound }
+    func detail(id: String, access: APIAccess) async throws -> Wallpaper { throw WallhavenAPIError.notFound }
     func recordedCalls() -> [Call] { calls }
 }
 
@@ -411,13 +411,13 @@ private actor ControlledAPI: WallhavenServing {
     private var pending: [String: CheckedContinuation<SearchPage, Error>] = [:]
     private var waiters: [String: CheckedContinuation<Void, Never>] = [:]
     func search(query: String, kind: FeedKind, filters: SearchFilters,
-                page: Int, seed: String?) async throws -> SearchPage {
+                page: Int, seed: String?, access: APIAccess) async throws -> SearchPage {
         try await withCheckedThrowingContinuation { continuation in
             pending[query] = continuation
             waiters.removeValue(forKey: query)?.resume()
         }
     }
-    func detail(id: String) async throws -> Wallpaper { throw WallhavenAPIError.notFound }
+    func detail(id: String, access: APIAccess) async throws -> Wallpaper { throw WallhavenAPIError.notFound }
     func waitUntilRequested(_ query: String) async {
         if pending[query] != nil { return }
         await withCheckedContinuation { continuation in waiters[query] = continuation }

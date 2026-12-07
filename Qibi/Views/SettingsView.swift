@@ -3,11 +3,12 @@ import UIKit
 
 struct SettingsView: View {
     @EnvironmentObject private var favorites: FavoritesStore
+    @EnvironmentObject private var access: AccessStore
     @AppStorage("appearance") private var appearance = 0
     @State private var confirmsClear = false
 
     private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.0"
     }
 
     var body: some View {
@@ -29,6 +30,13 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 8)
             }
+            Section("Wallhaven") {
+                NavigationLink {
+                    APIKeySettingsView()
+                } label: {
+                    Label("API Key 与内容", systemImage: "key")
+                }
+            }
             Section("外观") {
                 Picker("界面主题", selection: $appearance) {
                     Text("跟随系统").tag(0)
@@ -37,7 +45,7 @@ struct SettingsView: View {
                 }
             }
             Section {
-                LabeledContent("本机收藏", value: "\(favorites.wallpapers.count) 张")
+                LabeledContent("可显示的本机收藏", value: "\(favorites.wallpapers.filter { access.snapshot.canView($0) }.count) 张")
                 Button("清空本机收藏", role: .destructive) { confirmsClear = true }
                     .disabled(favorites.wallpapers.isEmpty)
             } header: {
@@ -63,7 +71,7 @@ struct SettingsView: View {
             }
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("无内购 · 无广告 · 无账号")
+                    Text("无内购 · 无广告 · 可选 API Key")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(QibiTheme.accent)
                     Text("栖壁是独立编写的非官方客户端，与原 Wallhaven iOS 应用及其购买权益无关。壁纸数据来自 Wallhaven 公开接口，图片权利归原作者所有。")
@@ -96,12 +104,13 @@ private struct HelpView: View {
                 Text("预览图会按屏幕缩小以节省内存；保存到相册的是原站提供的原图。")
             }
             Section("网络与访问限制") {
-                Text("本应用仅请求原站标记为 SFW 的公开内容，不绕过账号、内容过滤或访问限制。网络、原站维护或限流可能影响加载。官方 API 当前限制为每分钟 45 次请求；收到限流提示后请稍后再试。")
-                Text("收藏记录在本机，即使断网也能查看列表，但图片并不保证离线可用。")
+                Text("默认访客浏览 SFW，不发送 API Key。成年用户可在「设置 → API Key 与内容」保存并验证自己的 Wallhaven 密钥，确认开启后再在发现页选择所需分级。每次重新启动需要重新验证并开启，本应用不会绕过原站权限。")
+                Text("网络、原站维护或限流可能影响加载。官方 API 当前限额为每分钟 45 次；收到提示后请稍后重试。关闭敏感访问后，相关收藏会隐藏但不会被删除。")
+                Text("收藏记录在本机，即使断网也能查看允许显示的列表，但图片并不保证离线可用。")
             }
             Section("数据与隐私") {
                 Text("本应用没有内购、广告或统计 SDK，不向开发者服务器上传个人信息。搜索词和图片请求会直接发送至 Wallhaven 及其图片域名，对方仍会接收连接所需的 IP 等信息，并按其隐私政策处理。")
-                Text("主题偏好与收藏保存在设备的应用目录。使用系统分享或打开原站后，对应服务会按其自身政策处理数据。")
+                Text("密钥仅持久保存在本机钥匙串，只用于官方 HTTPS API 请求头。主题和收藏存在应用目录。使用系统分享或打开原站后，对应服务会按其自身政策处理数据。")
                 Link("Wallhaven 隐私政策", destination: URL(string: "https://wallhaven.cc/privacy-policy")!)
             }
             Section("版权与独立性") {

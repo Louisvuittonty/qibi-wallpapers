@@ -2,12 +2,13 @@ import Foundation
 
 protocol WallhavenServing: Sendable {
     func search(query: String, kind: FeedKind, filters: SearchFilters,
-                page: Int, seed: String?) async throws -> SearchPage
-    func detail(id: String) async throws -> Wallpaper
+                page: Int, seed: String?, access: APIAccess) async throws -> SearchPage
+    func detail(id: String, access: APIAccess) async throws -> Wallpaper
 }
 
 enum WallhavenAPIError: Error, LocalizedError, Equatable, Sendable {
     case invalidParameters, invalidResponse, invalidData, unsafeContent
+    case missingAPIKey, sensitiveAccessDisabled, invalidAPIKeyFormat
     case unauthorized, forbidden, notFound, timedOut, offline, networkFailure
     case httpStatus(Int)
     case rateLimited(retryAfter: Int)
@@ -17,8 +18,11 @@ enum WallhavenAPIError: Error, LocalizedError, Equatable, Sendable {
         case .invalidParameters: return "搜索参数无效，请调整后重试。"
         case .invalidResponse: return "服务器响应异常，请稍后重试。"
         case .invalidData: return "壁纸数据暂时无法解析，请稍后重试。"
-        case .unsafeContent: return "该内容未被标记为安全壁纸，栖壁仅展示 SFW 内容。"
-        case .unauthorized: return "此内容需要访问授权，栖壁仅提供无需账户的 SFW 壁纸。"
+        case .unsafeContent: return "返回内容与所选筛选或当前访问授权不符，已阻止展示。"
+        case .missingAPIKey: return "访问所选内容需要先保存有效的 Wallhaven API Key。"
+        case .sensitiveAccessDisabled: return "敏感内容访问尚未开启，请先确认年龄与当地法律要求。"
+        case .invalidAPIKeyFormat: return "API Key 格式无效，请检查后重新保存。"
+        case .unauthorized: return "API Key 缺失、无效、已过期或无权访问，请检查或更换。"
         case .forbidden: return "Wallhaven 暂时拒绝访问，请稍后重试。"
         case .notFound: return "该壁纸已被移除或不存在。"
         case .timedOut: return "请求超时，请检查网络后重试。"
@@ -33,7 +37,7 @@ enum WallhavenAPIError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
-/// Shared by search AND detail, including different default API instances.
+/// Shared by search, detail AND key validation, including different default API instances.
 /// Never automatically retries, rotates hosts, or bypasses a server cooldown.
 actor APIRequestLimiter {
     static let shared = APIRequestLimiter()
@@ -70,6 +74,7 @@ actor WallhavenAPI: WallhavenServing {
     static let shared = WallhavenAPI()
     private let session: URLSession
     private let rateLimiter: APIRequestLimiter
+    private let redirectDelegate = APIHTTPSRedirectDelegate()
 
     init(session: URLSession? = nil, rateLimiter: APIRequestLimiter = .shared) {
         self.rateLimiter = rateLimiter
@@ -94,7 +99,7 @@ actor WallhavenAPI: WallhavenServing {
                                page: Int = 1, seed: String? = nil) throws -> URL {
         guard page > 0 else { throw WallhavenAPIError.invalidParameters }
         var items = [URLQueryItem(name: "categories", value: filters.category.apiValue),
-                     URLQueryItem(name: "purity", value: "100"),
+                     URLQueryItem(name: "purity", value: filters.purity.apiValue),
                      URLQueryItem(name: "sorting", value: kind.apiValue),
                      URLQueryItem(name: "order", value: "desc"),
                      URLQueryItem(name: "page", value: String(page))]
@@ -111,48 +116,102 @@ actor WallhavenAPI: WallhavenServing {
     }
 
     func search(query: String, kind: FeedKind, filters: SearchFilters,
-                page: Int, seed: String?) async throws -> SearchPage {
+                page: Int, seed: String?, access: APIAccess = .publicOnly) async throws -> SearchPage {
+        let key = try Self.validatedAPIKey(access.apiKey)
+        if filters.purity.requiresSensitiveAccess {
+            guard key != nil else { throw WallhavenAPIError.missingAPIKey }
+            guard access.canAccessSensitive else { throw WallhavenAPIError.sensitiveAccessDisabled }
+        }
         let url = try Self.buildSearchURL(query: query, kind: kind, filters: filters, page: page, seed: seed)
-        let result = try await fetch(url, as: SearchPage.self)
+        let result = try await fetch(url, as: SearchPage.self, apiKey: key)
         guard result.meta.currentPage == page else { throw WallhavenAPIError.invalidResponse }
-        guard result.data.allSatisfy(\.isSFW) else { throw WallhavenAPIError.unsafeContent }
+        guard result.data.allSatisfy({ filters.purity.includes($0.purity) && access.canView($0) }) else {
+            throw WallhavenAPIError.unsafeContent
+        }
         return result
     }
 
-    func detail(id: String) async throws -> Wallpaper {
+    func detail(id: String, access: APIAccess = .publicOnly) async throws -> Wallpaper {
         guard Wallpaper.isValidID(id) else { throw WallhavenAPIError.invalidParameters }
-        let url = try Self.buildURL(path: "/api/v1/w/\(id)", items: [URLQueryItem(name: "purity", value: "100")])
-        let result = try await fetch(url, as: DetailResponse.self).data
+        let url = try Self.buildURL(path: "/api/v1/w/\(id)", items: [])
+        let result = try await fetch(url, as: DetailResponse.self, apiKey: access.apiKey).data
         guard result.id == id else { throw WallhavenAPIError.invalidResponse }
-        // Detail endpoints can ignore search filters; enforce purity on the payload too.
-        guard result.isSFW else { throw WallhavenAPIError.unsafeContent }
+        // Detail endpoints do not honor search purity; validate authorization on the payload.
+        guard access.canView(result) else { throw WallhavenAPIError.unsafeContent }
         return result
+    }
+
+    /// Validates only account settings, never downloads a listing or adopts account defaults.
+    func validateAPIKey(_ key: String) async throws {
+        let url = try Self.buildURL(path: "/api/v1/settings", items: [])
+        _ = try await fetch(url, as: AccountSettingsResponse.self, apiKey: key)
     }
 
     private struct DetailResponse: Decodable { let data: Wallpaper }
+
+    private struct AccountSettingsResponse: Decodable {
+        let data: Settings
+
+        struct Settings: Decodable {
+            private enum CodingKeys: String, CodingKey {
+                case thumbSize = "thumb_size", perPage = "per_page", purity, categories
+            }
+
+            init(from decoder: Decoder) throws {
+                let values = try decoder.container(keyedBy: CodingKeys.self)
+                let thumbSize = try values.decode(String.self, forKey: .thumbSize)
+                let perPage: Int?
+                if let number = try? values.decode(Int.self, forKey: .perPage) {
+                    perPage = number
+                } else {
+                    perPage = Int(try values.decode(String.self, forKey: .perPage))
+                }
+                let purity = try values.decode([String].self, forKey: .purity)
+                let categories = try values.decode([String].self, forKey: .categories)
+                guard ["large", "orig", "original", "small"].contains(thumbSize),
+                      let perPage, (1...1_000).contains(perPage),
+                      purity.allSatisfy({ PurityFilter.all.includes($0) }),
+                      categories.allSatisfy({ ["general", "anime", "people"].contains($0) }) else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                            debugDescription: "账户设置响应无效。"))
+                }
+            }
+        }
+    }
+
+    private static func validatedAPIKey(_ key: String?) throws -> String? {
+        guard let key else { return nil }
+        do { return try APIKeyFormat.normalize(key) }
+        catch { throw WallhavenAPIError.invalidAPIKeyFormat }
+    }
 
     private static func buildURL(path: String, items: [URLQueryItem]) throws -> URL {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "wallhaven.cc"
         components.path = path
-        components.queryItems = items
+        components.queryItems = items.isEmpty ? nil : items
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { throw WallhavenAPIError.invalidParameters }
         return url
     }
 
-    private func fetch<T: Decodable>(_ url: URL, as type: T.Type) async throws -> T {
+    private func fetch<T: Decodable>(_ url: URL, as type: T.Type, apiKey: String? = nil) async throws -> T {
         try Task.checkCancellation()
+        guard Self.isAllowedAPIURL(url) else { throw WallhavenAPIError.invalidParameters }
+        let key = try Self.validatedAPIKey(apiKey)
         try await rateLimiter.reserve()
+        try Task.checkCancellation()
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Qibi/1.0 (Unofficial Wallhaven SFW client)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Qibi/1.1 (Unofficial Wallhaven client)", forHTTPHeaderField: "User-Agent")
+        if let key { request.setValue(key, forHTTPHeaderField: "X-API-Key") }
         do {
-            let (data, response) = try await session.data(for: request)
+            // A task delegate also enforces this rule on injected sessions used by tests.
+            let (data, response) = try await session.data(for: request, delegate: redirectDelegate)
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse,
-                  let finalURL = http.url, Self.isAllowedAPIURL(finalURL) else {
+                  let finalURL = http.url, Self.isAllowedAPIURL(finalURL), finalURL == url else {
                 throw WallhavenAPIError.invalidResponse
             }
             switch http.statusCode {
@@ -206,22 +265,26 @@ actor WallhavenAPI: WallhavenServing {
         return 60
     }
 
-    fileprivate static func isAllowedAPIURL(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "https" && url.host?.lowercased() == "wallhaven.cc"
-            && (url.port == nil || url.port == 443) && url.user == nil && url.password == nil
-            && url.path.hasPrefix("/api/v1/")
+    static func isAllowedAPIURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", url.host?.lowercased() == "wallhaven.cc",
+              url.port == nil || url.port == 443, url.user == nil, url.password == nil,
+              url.fragment == nil, url.path.hasPrefix("/api/v1/"),
+              !url.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+            return false
+        }
+        // Defense in depth: credential query parameters are never accepted, even internally.
+        let names = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.map {
+            $0.name.lowercased().replacingOccurrences(of: "-", with: "").replacingOccurrences(of: "_", with: "")
+        } ?? []
+        return !names.contains("apikey") && !names.contains("xapikey")
     }
 }
 
-private final class APIHTTPSRedirectDelegate: NSObject, URLSessionTaskDelegate {
+final class APIHTTPSRedirectDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        // Reject HTTPS downgrades and off-site/challenge redirects BEFORE following them.
-        guard let url = request.url, WallhavenAPI.isAllowedAPIURL(url) else {
-            completionHandler(nil)
-            return
-        }
-        completionHandler(request)
+        // Reject ALL redirects, including same-origin API redirects, before headers can escape.
+        completionHandler(nil)
     }
 }

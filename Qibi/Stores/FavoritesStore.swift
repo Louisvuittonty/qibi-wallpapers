@@ -46,16 +46,17 @@ final class FavoritesStore: ObservableObject {
         wallpapers.contains { $0.id == wallpaper.id }
     }
 
-    func toggle(_ wallpaper: Wallpaper) {
+    func toggle(_ wallpaper: Wallpaper, access: APIAccess = .publicOnly) {
         guard canWrite else { return }
-        guard wallpaper.isSFW else {
-            errorMessage = "仅能收藏标记为 SFW 的安全壁纸。"
-            return
-        }
         var candidate = wallpapers
         if let index = candidate.firstIndex(where: { $0.id == wallpaper.id }) {
+            // Revoking access hides sensitive favorites, but must never prevent removal.
             candidate.remove(at: index)
         } else {
+            guard access.canView(wallpaper) else {
+                errorMessage = "当前内容授权不允许添加此收藏；敏感内容需要 API Key 并明确开启访问。"
+                return
+            }
             candidate.insert(wallpaper, at: 0)
         }
         persist(candidate)
@@ -79,7 +80,10 @@ final class FavoritesStore: ObservableObject {
         guard let data = try readExisting(fileURL) else { return }
         let archive = try JSONDecoder().decode(Archive.self, from: data)
         guard archive.version == 1 else { throw StorageError.unsupportedArchive }
-        guard archive.wallpapers.allSatisfy(\.isSFW) else { throw StorageError.unsafeContent }
+        // Keep known sensitive metadata when access is revoked; visibility belongs to the UI.
+        guard archive.wallpapers.allSatisfy({ PurityFilter.all.includes($0.purity) }) else {
+            throw StorageError.unsafeContent
+        }
         var ids = Set<String>()
         wallpapers = archive.wallpapers.filter { ids.insert($0.id).inserted }
         expectedData = data
