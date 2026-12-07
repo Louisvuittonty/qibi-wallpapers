@@ -31,7 +31,8 @@ internal fun FiltersSheet(initial: Filters, sensitive: Boolean, publicOnly: Bool
                 TextButton(onClick = onDismiss, modifier = Modifier.testTag("filters.cancel")) { Text("取消") }
                 Text("筛选", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 10.dp))
                 TextButton(onClick = {
-                    onApply(if (!sensitive || publicOnly) draft.copy(purity = Purity.SFW) else draft)
+                    // Preserve remembered intent while the effective request remains SFW.
+                    onApply(if (publicOnly) draft.copy(purity = Purity.SFW) else draft)
                 }, modifier = Modifier.testTag("filters.apply")) { Text("应用") }
             }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
@@ -79,7 +80,10 @@ internal fun FiltersSheet(initial: Filters, sensitive: Boolean, publicOnly: Bool
                             { draft = draft.copy(order = order) }, label = { Text(order.title) }) }
                     }
                 }
-                TextButton(onClick = { draft = Filters(); advanced = false }) { Text("恢复默认筛选") }
+                TextButton(onClick = {
+                    draft = Filters(range = draft.range, order = draft.order)
+                    advanced = false
+                }) { Text("恢复默认筛选") }
                 Spacer(Modifier.height(16.dp))
             }
         }
