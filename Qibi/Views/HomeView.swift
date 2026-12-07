@@ -109,15 +109,23 @@ struct HomeView: View {
                     }
                     .onChange(of: kind) { _, value in proxy.scrollTo(value.rawValue, anchor: .center) }
                 }
-                Button { showsPurity.toggle() } label: {
+                Menu {
+                    Picker("显示顺序", selection: $order) {
+                        ForEach(SearchOrder.allCases) { value in
+                            Text(value.title).tag(value)
+                        }
+                    }
+                    .disabled(kind == .random)
+                    Button(showsPurity ? "收起内容分级" : "展开内容分级") { showsPurity.toggle() }
+                    Button("打开筛选", systemImage: "line.3.horizontal.decrease") { showsFilters = true }
+                } label: {
                     Image(systemName: "arrow.up.arrow.down")
                         .font(.system(size: 21, weight: .semibold))
                         .frame(width: 46, height: 46)
                         .qibiGlass(cornerRadius: 24, interactive: true)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(showsPurity ? "收起内容分级" : "展开内容分级和筛选")
-                .accessibilityIdentifier("home.togglePurity")
+                .accessibilityLabel(kind == .random ? "随机排序，显示与筛选选项" : "\(order.title)，排序与显示选项")
+                .accessibilityIdentifier("home.sortOptions")
             }
             if showsPurity { purityBar }
         }
@@ -161,7 +169,12 @@ struct HomeView: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Text(kind == .toplist ? "排行榜 · \(range.title)" : "排行榜")
+                VStack(spacing: 1) {
+                    Text("排行榜")
+                    if kind == .toplist {
+                        Text(range.title).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
                 Image(systemName: "chevron.up.chevron.down").font(.caption2.bold())
             }
             .font(.subheadline.weight(.semibold))
@@ -278,7 +291,9 @@ struct WallpaperFeedResults: View {
     let paginate: () async -> Void
 
     var body: some View {
-        VStack(spacing: 12) {
+        // Keep the footer independently lazy, not eagerly mounted with the full grid.
+        // Near-viewport prefetch is permitted; failures still require an explicit retry.
+        LazyVStack(spacing: 12) {
             if wallpapers.isEmpty {
                 if feed.isLoading {
                     VStack(spacing: 14) {
