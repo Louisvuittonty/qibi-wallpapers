@@ -59,23 +59,8 @@ struct FloatingNavigationBar: View {
         HStack(spacing: 0) {
             ForEach(tabs.indices, id: \.self) { index in
                 Button { select(index) } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tabs[index].symbol)
-                            .font(.system(size: symbolSize, weight: .semibold))
-                        Text(tabs[index].title)
-                            .font(.caption2.weight(.semibold))
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.vertical, 6)
-                    .frame(minWidth: 44, maxWidth: .infinity)
-                    .frame(minHeight: max(52, height - 8))
-                    .background {
-                        if indicatedSelection == index { selectionLens.padding(.horizontal, 2) }
-                    }
-                    .contentShape(Capsule())
+                    destinationLabel(index)
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(DockPressStyle(reduceMotion: reduceMotion))
                 .accessibilityLabel(tabs[index].title)
@@ -99,17 +84,43 @@ struct FloatingNavigationBar: View {
         }
     }
 
-    @ViewBuilder private var selectionLens: some View {
-        if opaqueControls {
-            Capsule().fill(QibiTheme.canvas)
-                .overlay { Capsule().strokeBorder(Color.primary, lineWidth: 2) }
-                .matchedGeometryEffect(id: "selection", in: indicatorNamespace)
-        } else if #available(iOS 26.0, *) {
-            Color.clear
+    @ViewBuilder private func destinationLabel(_ index: Int) -> some View {
+        let label = VStack(spacing: 3) {
+            Image(systemName: tabs[index].symbol)
+                .font(.system(size: symbolSize, weight: .semibold))
+            Text(tabs[index].title)
+                .font(.caption2.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(.primary)
+        .padding(.vertical, 6)
+        .frame(minWidth: 44, maxWidth: .infinity)
+        .frame(minHeight: max(52, height - 8))
+
+        if indicatedSelection != index {
+            label
+        } else if #available(iOS 26.0, *), !opaqueControls {
+            // Apply glass to the label itself. A separate effect in .background
+            // can sample and blur the very glyphs it is meant to sit behind.
+            label
                 .glassEffect(.regular.tint(QibiTheme.accent.opacity(0.22))
                     .interactive(!reduceMotion), in: Capsule())
                 .glassEffectID("selection", in: indicatorNamespace)
                 .glassEffectTransition(.matchedGeometry)
+        } else {
+            label.background {
+                fallbackSelectionLens.padding(.horizontal, 2)
+            }
+        }
+    }
+
+    @ViewBuilder private var fallbackSelectionLens: some View {
+        if opaqueControls {
+            Capsule().fill(QibiTheme.canvas)
+                .overlay { Capsule().strokeBorder(Color.primary, lineWidth: 2) }
+                .matchedGeometryEffect(id: "selection", in: indicatorNamespace)
         } else {
             Capsule().fill(.thinMaterial)
                 .overlay { Capsule().strokeBorder(Color.primary.opacity(0.4), lineWidth: 1) }
