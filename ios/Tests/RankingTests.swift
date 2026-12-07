@@ -4,13 +4,93 @@ import Foundation
 
 final class RankingTests: XCTestCase {
     func testFeedKindsUseDistinctDocumentedSortingValues() {
-        XCTAssertEqual(FeedKind.allCases, [.random, .latest, .popular, .toplist])
-        XCTAssertEqual(FeedKind.allCases.map(\.apiValue), ["random", "date_added", "hot", "toplist"])
-        XCTAssertEqual(FeedKind.toplist.title, "排行榜")
+        XCTAssertEqual(FeedKind.allCases, [.random, .latest, .popular, .toplist, .favorites, .views])
+        XCTAssertEqual(FeedKind.allCases.map(\.apiValue),
+                       ["random", "date_added", "hot", "toplist", "favorites", "views"])
+        XCTAssertEqual(FeedKind.allCases.map(\.rawValue),
+                       ["random", "latest", "popular", "toplist", "favorites", "views"])
+        XCTAssertEqual(FeedKind.allCases.map(\.title),
+                       ["随机", "最新", "热门", "排行榜", "收藏最多", "浏览最多"])
         for kind in FeedKind.allCases {
             XCTAssertEqual(kind.id, kind.rawValue)
             XCTAssertFalse(kind.title.isEmpty)
             XCTAssertFalse(kind.symbol.isEmpty)
+        }
+    }
+
+    func testFeedKindsRoundTripThroughPersistedDiscoverSort() throws {
+        let suite = "Qibi.RankingTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cases: [(FeedKind, String)] = [(.random, "random"), (.latest, "latest"),
+            (.popular, "popular"), (.toplist, "toplist"), (.favorites, "favorites"), (.views, "views")]
+        for (kind, persistedValue) in cases {
+            XCTAssertEqual(kind.rawValue, persistedValue)
+            defaults.set(kind.rawValue, forKey: "discover.sort")
+            let stored = try XCTUnwrap(defaults.string(forKey: "discover.sort"))
+            XCTAssertEqual(stored, persistedValue)
+            XCTAssertEqual(FeedKind(rawValue: stored), kind)
+            // Exercise restoration of pre-existing preferences as well as new values.
+            defaults.set(persistedValue, forKey: "discover.sort")
+            XCTAssertEqual(defaults.string(forKey: "discover.sort").flatMap(FeedKind.init(rawValue:)), kind)
+        }
+        for unknown in ["", "date_added", "hot", "收藏最多", "浏览最多", "FAVORITES", "unknown"] {
+            XCTAssertNil(FeedKind(rawValue: unknown))
+        }
+    }
+
+    func testMostFavoritesAndViewsUseOfficialQueriesWithoutTopRangeOrSeed() throws {
+        let cases: [(FeedKind, String)] = [(.favorites, "favorites"), (.views, "views")]
+        for (kind, sorting) in cases {
+            for category in WallpaperCategory.allCases {
+                for purity in PurityFilter.allCases {
+                    for page in [1, 2] {
+                        let filters = SearchFilters(category: category, minimum: .phoneHD,
+                            ratio: .portrait, purity: purity, topRange: .oneYear)
+                        let url = try WallhavenAPI.buildSearchURL(query: " +forest &water ", kind: kind,
+                            filters: filters, page: page, seed: "aB012Z")
+                        XCTAssertEqual(url.scheme, "https")
+                        XCTAssertEqual(url.host, "wallhaven.cc")
+                        XCTAssertEqual(url.path, "/api/v1/search")
+                        let items = try rankingQueryItems(url)
+                        XCTAssertEqual(items, ["q": "+forest &water", "categories": category.apiValue,
+                            "purity": purity.apiValue, "sorting": sorting, "order": "desc",
+                            "page": String(page), "atleast": "1080x1920", "ratios": "portrait"])
+                        XCTAssertNil(items["topRange"], "Only toplist accepts a ranking period")
+                        XCTAssertNil(items["seed"], "Random state must never leak into counted rankings")
+                    }
+                }
+            }
+        }
+    }
+
+    func testMostFavoritesAndViewsDecodePublicStringPageSizeWithoutCredentials() async throws {
+        let cases: [(FeedKind, String)] = [(.favorites, "favorites"), (.views, "views")]
+        for (kind, sorting) in cases {
+            let count = RankingBox(0)
+            let data = try rankingSearchData(purity: "sfw")
+            let harness = RankingHTTPHarness { request in
+                count.update { $0 += 1 }
+                let url = try XCTUnwrap(request.url)
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertNil(request.httpBody)
+                XCTAssertNil(request.value(forHTTPHeaderField: "X-API-Key"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertEqual(try rankingQueryItems(url), ["categories": "111", "purity": "100",
+                    "sorting": sorting, "order": "desc", "page": "1"])
+                let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                    headerFields: ["Content-Type": "application/json"]))
+                return (response, data)
+            }
+            let page = try await harness.api.search(query: "", kind: kind,
+                filters: SearchFilters(topRange: .oneYear), page: 1, seed: "aB012Z", access: .publicOnly)
+            XCTAssertEqual(page.data.map(\.id), ["aaaaaa"])
+            XCTAssertEqual(page.data.map(\.purity), ["sfw"])
+            XCTAssertEqual(page.meta.currentPage, 1)
+            XCTAssertEqual(page.meta.lastPage, 1)
+            XCTAssertEqual(page.meta.perPage, 24)
+            XCTAssertEqual(page.meta.total, 1)
+            XCTAssertEqual(count.read(), 1)
         }
     }
 
@@ -146,7 +226,7 @@ final class RankingTests: XCTestCase {
                 filters: SearchFilters(), seed: seed)) { error in
                 XCTAssertEqual(error as? WallhavenAPIError, .invalidParameters)
             }
-            for kind in [FeedKind.latest, .popular, .toplist] {
+            for kind in FeedKind.allCases where kind != .random {
                 let url = try WallhavenAPI.buildSearchURL(query: "", kind: kind,
                                                            filters: SearchFilters(), seed: seed)
                 XCTAssertNil(try rankingQueryItems(url)["seed"])
@@ -169,26 +249,63 @@ final class RankingTests: XCTestCase {
         XCTAssertFalse(PurityFilter.sfwAndSketchy.includes("nsfw"))
     }
 
-    func testSketchyOnlyRequiresKeyAndConsentBeforeAnyNetworkRequest() async {
+    func testSensitiveFeedsRequireKeyAndConsentBeforeAnyNetworkRequest() async {
         let count = RankingBox(0)
         let harness = RankingHTTPHarness { _ in
             count.update { $0 += 1 }
             throw URLError(.badServerResponse)
         }
         for kind in FeedKind.allCases {
-            for access in [APIAccess.publicOnly, APIAccess(allowsSensitive: true),
-                           APIAccess(apiKey: rankingDummyKey)] {
-                do {
-                    _ = try await harness.api.search(query: "", kind: kind,
-                        filters: SearchFilters(purity: .sketchyOnly), page: 1, seed: nil, access: access)
-                    XCTFail("Sketchy requires a valid key and explicit consent")
-                } catch {
-                    XCTAssertEqual(error as? WallhavenAPIError,
-                                   access.hasAPIKey ? .sensitiveAccessDisabled : .missingAPIKey)
+            for purity in PurityFilter.allCases where purity.requiresSensitiveAccess {
+                for access in [APIAccess.publicOnly, APIAccess(allowsSensitive: true),
+                               APIAccess(apiKey: rankingDummyKey)] {
+                    do {
+                        _ = try await harness.api.search(query: "", kind: kind,
+                            filters: SearchFilters(purity: purity), page: 1, seed: nil, access: access)
+                        XCTFail("Sensitive feeds require a valid key and explicit consent: \(kind), \(purity)")
+                    } catch {
+                        XCTAssertEqual(error as? WallhavenAPIError,
+                                       access.hasAPIKey ? .sensitiveAccessDisabled : .missingAPIKey)
+                    }
                 }
             }
         }
         XCTAssertEqual(count.read(), 0)
+    }
+
+    func testMostFavoritesAndViewsRejectMismatchedSensitiveResponses() async throws {
+        let cases: [(FeedKind, String)] = [(.favorites, "favorites"), (.views, "views")]
+        for (kind, sorting) in cases {
+            for purity in ["sketchy", "sfw", "nsfw", "unknown"] {
+                let count = RankingBox(0)
+                let data = try rankingSearchData(purity: purity)
+                let harness = RankingHTTPHarness { request in
+                    count.update { $0 += 1 }
+                    let url = try XCTUnwrap(request.url)
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), rankingDummyKey)
+                    XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                    XCTAssertNil(request.httpBody)
+                    XCTAssertFalse(url.absoluteString.contains(rankingDummyKey))
+                    XCTAssertEqual(try rankingQueryItems(url), ["categories": "011", "purity": "010",
+                        "sorting": sorting, "order": "desc", "page": "1"])
+                    let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]))
+                    return (response, data)
+                }
+                do {
+                    let page = try await harness.api.search(query: "", kind: kind,
+                        filters: SearchFilters(category: .animePeople, purity: .sketchyOnly, topRange: .oneYear),
+                        page: 1, seed: "aB012Z", access: APIAccess(apiKey: rankingDummyKey, allowsSensitive: true))
+                    XCTAssertEqual(purity, "sketchy", "Mismatched purity must fail closed")
+                    XCTAssertEqual(page.data.map(\.purity), ["sketchy"])
+                    XCTAssertEqual(page.meta.perPage, 24)
+                } catch {
+                    XCTAssertNotEqual(purity, "sketchy")
+                    XCTAssertEqual(error as? WallhavenAPIError, .unsafeContent)
+                }
+                XCTAssertEqual(count.read(), 1)
+            }
+        }
     }
 
     func testAuthorizedSketchyRankingUsesPrivateHeaderAndRejectsOtherPurities() async throws {
@@ -199,7 +316,7 @@ final class RankingTests: XCTestCase {
                 let items = try rankingQueryItems(url)
                 XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), rankingDummyKey)
                 XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"),
-                               "Qibi/1.3.0 (Unofficial Wallhaven client)")
+                               "Qibi/1.3.1 (Unofficial Wallhaven client)")
                 XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
                 XCTAssertNil(request.httpBody)
                 XCTAssertFalse(url.absoluteString.contains(rankingDummyKey))

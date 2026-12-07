@@ -25,16 +25,21 @@ for name, appearance, args in [
     ('home-light', 'light', ['--qibi-preview-home']),
     ('home-dark', 'dark', ['--qibi-preview-home']),
     ('home-toplist-dark', 'dark', ['--qibi-preview-toplist']),
+    ('home-favorites-dark', 'dark', ['--qibi-preview-favorites']),
+    ('home-views-dark', 'dark', ['--qibi-preview-views']),
     ('discover-dark', 'dark', ['--qibi-preview-discover']),
     ('discover-light', 'light', ['--qibi-preview-discover']),
     ('home-filters-dark', 'dark', ['--qibi-preview-filters']),
     ('search-dark', 'dark', ['--qibi-preview-search']),
+    # Last: this preview intentionally changes the persisted second-row visibility.
+    ('home-purity-collapsed-dark', 'dark', ['--qibi-preview-home', '--qibi-preview-purity-collapsed']),
 ]:
     sim('ui', udid, 'appearance', appearance)
     sim('launch', '--terminate-running-process', udid, 'io.github.louisvuittonty.qibi',
-        '-AppleLanguages', '(zh-Hans)', '-AppleLocale', 'zh_Hans_CN', *args)
+        '-AppleLanguages', '(zh-Hans)', '-AppleLocale', 'zh_Hans_CN',
+        '-discover.purity', 'sfw', *args)
     # Remote CI only: allow SwiftUI layout/appearance and public SFW loads to settle.
     time.sleep(16 if name.startswith('discover') else 12 if name.startswith('home') else 5)
     sim('io', udid, 'screenshot', out / (name + '.png'))
 sim('terminate', udid, 'io.github.louisvuittonty.qibi')
-print('Captured real iOS home, ranking, discovery, filters, search and settings UI; public SFW only, no credentials supplied.')
+print('Captured 12 real iOS screenshots: home (favorites, views, collapsed purity), ranking, discovery, filters, search and settings; public SFW only, no credentials supplied.')

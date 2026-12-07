@@ -1,64 +1,195 @@
 import SwiftUI
 
-/// Screenshot-inspired floating dock: four destinations in one glass capsule,
-/// and a separate search button. No artwork from the reference app is bundled.
+/// Four destinations in one floating dock, with an optically separate search control.
 struct FloatingNavigationBar: View {
     @Binding var selection: Int
     let search: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .caption) private var height: CGFloat = 60
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ScaledMetric(relativeTo: .caption2) private var height: CGFloat = 60
+    @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = 23
+    @Namespace private var indicatorNamespace
+    @State private var indicatedSelection: Int
+    @State private var request = 0
 
     private let tabs: [(title: String, symbol: String)] = [
         ("首页", "house.fill"), ("发现", "sparkles"),
         ("收藏", "heart.fill"), ("设置", "gearshape.fill")
     ]
 
+    init(selection: Binding<Int>, search: @escaping () -> Void) {
+        _selection = selection
+        self.search = search
+        _indicatedSelection = State(initialValue: selection.wrappedValue)
+    }
+
+    private var opaqueControls: Bool { reduceTransparency || contrast == .increased }
+    // Keep room for four readable destinations even at accessibility text sizes.
+    private var searchSide: CGFloat { max(60, min(72, height)) }
+
     var body: some View {
-        QibiGlassControls(spacing: 12) {
-            HStack(spacing: 9) {
-                HStack(spacing: 0) {
-                    ForEach(tabs.indices, id: \.self) { index in
-                        Button { selection = index } label: {
-                            VStack(spacing: 3) {
-                                Image(systemName: tabs[index].symbol)
-                                    .font(.system(size: 23, weight: .semibold))
-                                Text(tabs[index].title)
-                                    .font(.system(.caption2).weight(.semibold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                            }
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: max(54, height - 8))
-                            .background {
-                                if selection == index {
-                                    Capsule().fill(Color.primary.opacity(0.12))
-                                        .padding(.horizontal, 3)
-                                }
-                            }
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(tabs[index].title)
-                        .accessibilityAddTraits(selection == index ? .isSelected : [])
-                        .accessibilityIdentifier("navigation.tab.\(index)")
+        HStack(spacing: 12) {
+            ZStack {
+                dockSurface
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                if #available(iOS 26.0, *), !opaqueControls {
+                    // The shell must not join this container: overlapping effects
+                    // would union into one capsule and swallow the selection lens.
+                    GlassEffectContainer(spacing: 0) { destinations }
+                } else {
+                    destinations
+                }
+            }
+            searchButton
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
+        .onChange(of: selection) { _, value in
+            request += 1
+            indicatedSelection = value
+        }
+        .onDisappear { request += 1 }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var destinations: some View {
+        HStack(spacing: 0) {
+            ForEach(tabs.indices, id: \.self) { index in
+                Button { select(index) } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: tabs[index].symbol)
+                            .font(.system(size: symbolSize, weight: .semibold))
+                        Text(tabs[index].title)
+                            .font(.caption2.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .foregroundStyle(.primary)
+                    .padding(.vertical, 6)
+                    .frame(minWidth: 44, maxWidth: .infinity)
+                    .frame(minHeight: max(52, height - 8))
+                    .background {
+                        if indicatedSelection == index { selectionLens.padding(.horizontal, 2) }
+                    }
+                    .contentShape(Capsule())
                 }
-                .padding(4)
-                .qibiGlass(cornerRadius: max(32, height / 2), interactive: true)
-                Button(action: search) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 25, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: max(60, height), height: max(60, height))
-                        .qibiGlass(cornerRadius: max(32, height / 2), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("搜索壁纸")
-                .accessibilityIdentifier("navigation.search")
+                .buttonStyle(DockPressStyle(reduceMotion: reduceMotion))
+                .accessibilityLabel(tabs[index].title)
+                .accessibilityAddTraits(selection == index ? .isSelected : [])
+                .accessibilityIdentifier("navigation.tab.\(index)")
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selection)
-        .accessibilityElement(children: .contain)
+        .padding(4)
+    }
+
+    @ViewBuilder private var dockSurface: some View {
+        if opaqueControls {
+            Capsule().fill(QibiTheme.surface)
+                .overlay { Capsule().strokeBorder(Color.primary, lineWidth: 1) }
+        } else if #available(iOS 26.0, *) {
+            // A passive shell, not one giant interactive button around four actions.
+            Color.clear.glassEffect(.regular, in: Capsule())
+        } else {
+            Capsule().fill(.regularMaterial)
+                .overlay { Capsule().strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5) }
+        }
+    }
+
+    @ViewBuilder private var selectionLens: some View {
+        if opaqueControls {
+            Capsule().fill(QibiTheme.canvas)
+                .overlay { Capsule().strokeBorder(Color.primary, lineWidth: 2) }
+                .matchedGeometryEffect(id: "selection", in: indicatorNamespace)
+        } else if #available(iOS 26.0, *) {
+            Color.clear
+                .glassEffect(.regular.tint(QibiTheme.accent.opacity(0.22))
+                    .interactive(!reduceMotion), in: Capsule())
+                .glassEffectID("selection", in: indicatorNamespace)
+                .glassEffectTransition(.matchedGeometry)
+        } else {
+            Capsule().fill(.thinMaterial)
+                .overlay { Capsule().strokeBorder(Color.primary.opacity(0.4), lineWidth: 1) }
+                .matchedGeometryEffect(id: "selection", in: indicatorNamespace)
+        }
+    }
+
+    @ViewBuilder private var searchButton: some View {
+        if #available(iOS 26.0, *), !opaqueControls {
+            // A native glass button, outside the dock's effect container so the
+            // 12-point gap remains a real boundary, rather than a glass bridge.
+            Button(action: openSearch) {
+                searchSymbol.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .buttonStyle(GlassButtonStyle(.regular.interactive(!reduceMotion)))
+            .buttonBorderShape(.circle)
+            .buttonSizing(.flexible)
+            .frame(width: searchSide, height: searchSide)
+            .accessibilityLabel("搜索壁纸")
+            .accessibilityIdentifier("navigation.search")
+        } else {
+            Button(action: openSearch) {
+                searchSymbol
+                    .frame(width: searchSide, height: searchSide)
+                    .background {
+                        if opaqueControls {
+                            Circle().fill(QibiTheme.surface)
+                                .overlay { Circle().strokeBorder(Color.primary, lineWidth: 1) }
+                        } else {
+                            Circle().fill(.regularMaterial)
+                                .overlay { Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5) }
+                        }
+                    }
+                    .contentShape(Circle())
+            }
+            .buttonStyle(DockPressStyle(reduceMotion: reduceMotion))
+            .accessibilityLabel("搜索壁纸")
+            .accessibilityIdentifier("navigation.search")
+        }
+    }
+
+    private var searchSymbol: some View {
+        Image(systemName: "magnifyingglass")
+            .font(.system(size: min(30, symbolSize + 2), weight: .semibold))
+            .foregroundStyle(.primary)
+    }
+
+    private func select(_ index: Int) {
+        guard index != indicatedSelection else { return }
+        request += 1
+        let currentRequest = request
+        if reduceMotion {
+            indicatedSelection = index
+            selection = index
+        } else {
+            // Each root owns a dock. Finish the short lens slide before changing
+            // the tab binding, otherwise TabView replaces it mid-transition.
+            withAnimation(.smooth(duration: 0.2), completionCriteria: .logicallyComplete) {
+                indicatedSelection = index
+            } completion: {
+                guard request == currentRequest else { return }
+                selection = index
+            }
+        }
+    }
+
+    private func openSearch() {
+        // Cancel an in-flight tab request; never switch tabs behind the search sheet.
+        request += 1
+        indicatedSelection = selection
+        search()
+    }
+}
+
+private struct DockPressStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

@@ -1,24 +1,27 @@
 import Foundation
 
 enum FeedKind: String, CaseIterable, Identifiable, Sendable {
-    case random, latest, popular, toplist
+    case random, latest, popular, toplist, favorites, views
     var id: String { rawValue }
     var title: String {
         switch self {
         case .random: return "随机"; case .latest: return "最新"
         case .popular: return "热门"; case .toplist: return "排行榜"
+        case .favorites: return "收藏最多"; case .views: return "浏览最多"
         }
     }
     var symbol: String {
         switch self {
         case .random: return "shuffle"; case .latest: return "clock"
         case .popular: return "flame"; case .toplist: return "chart.bar"
+        case .favorites: return "heart"; case .views: return "eye"
         }
     }
     var apiValue: String {
         switch self {
         case .random: return "random"; case .latest: return "date_added"
         case .popular: return "hot"; case .toplist: return "toplist"
+        case .favorites: return "favorites"; case .views: return "views"
         }
     }
 }

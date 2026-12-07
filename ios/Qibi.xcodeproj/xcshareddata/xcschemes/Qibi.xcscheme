@@ -8,6 +8,9 @@
       <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="YES">
         <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="4AC3EB8025B6FF894C623D5E" BuildableName="QibiTests.xctest" BlueprintName="QibiTests" ReferencedContainer="container:Qibi.xcodeproj" />
       </BuildActionEntry>
+      <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="YES">
+        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="92C7651EDD993F0BF6E0C38C" BuildableName="QibiUITests.xctest" BlueprintName="QibiUITests" ReferencedContainer="container:Qibi.xcodeproj" />
+      </BuildActionEntry>
     </BuildActionEntries>
   </BuildAction>
   <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES">
@@ -17,6 +20,9 @@
     <Testables>
       <TestableReference skipped="NO" parallelizable="NO">
         <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="4AC3EB8025B6FF894C623D5E" BuildableName="QibiTests.xctest" BlueprintName="QibiTests" ReferencedContainer="container:Qibi.xcodeproj" />
+      </TestableReference>
+      <TestableReference skipped="NO" parallelizable="NO">
+        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="92C7651EDD993F0BF6E0C38C" BuildableName="QibiUITests.xctest" BlueprintName="QibiUITests" ReferencedContainer="container:Qibi.xcodeproj" />
       </TestableReference>
     </Testables>
   </TestAction>

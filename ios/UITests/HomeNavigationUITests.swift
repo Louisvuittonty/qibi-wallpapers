@@ -1,0 +1,244 @@
+import XCTest
+
+/// Real app UI only: no fixtures, credentials, network-result or glass-pixel assertions.
+/// Add this file to an iOS UI-testing target whose Target Application is Qibi.
+/// Run serially on a clean simulator; the persistence case intentionally shares app defaults.
+@MainActor
+final class HomeNavigationUITests: XCTestCase {
+    private enum Expansion: String {
+        case expanded = "已展开", collapsed = "已收起"
+        var opposite: Self { self == .expanded ? .collapsed : .expanded }
+    }
+    private enum UIStateError: Error { case unavailable }
+    private let sorts = ["random", "latest", "popular", "toplist", "favorites", "views"]
+    private let tabLabels = ["首页", "发现", "收藏", "设置"]
+
+    func testPurityToggleChangesOnlySecondRowWithoutOpeningSortMenu() throws {
+        let app = try launchHome()
+        let original = try expansion(in: app)
+        defer { restoreExpansion(original, in: app); app.terminate() }
+        let selectedBefore = selectedSorts(in: app)
+
+        // Exercise both directions, regardless of the persisted initial value.
+        for expected in [original.opposite, original] {
+            try tap(button("home.togglePurity", in: app))
+            try expectExpansion(expected, in: app)
+            XCTAssertEqual(selectedSorts(in: app), selectedBefore,
+                           "The arrow must not change the first-row sort selection.")
+            XCTAssertFalse(button("home.sortOptions", in: app).exists,
+                           "The obsolete sorting Menu must be removed.")
+            let obsoleteMenu = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label IN %@", ["显示顺序", "升序", "降序", "改为升序", "改为降序"])
+            ).firstMatch
+            XCTAssertFalse(obsoleteMenu.exists, "Toggling the second row must not open a sort menu.")
+            XCTAssertFalse(button("home.topRange.1w", in: app).exists)
+            try requireHittable(button("navigation.search", in: app))
+        }
+    }
+
+    func testHorizontalMenuHasSixEntriesAndSelectsFavoritesAndViews() throws {
+        let app = try launchHome()
+        defer { app.terminate() }
+        let strip = try sortStrip(in: app)
+        strip.swipeRight()
+        strip.swipeRight()
+
+        // These are real horizontal gestures in the strip, never vertical feed swipes.
+        for sort in sorts {
+            _ = try revealSort(sort, in: app, strip: strip)
+        }
+        for (sort, title) in [("favorites", "收藏最多"), ("views", "浏览最多")] {
+            let chip = try revealSort(sort, in: app, strip: strip)
+            try tap(chip)
+            guard wait("\(sort) must expose the selected accessibility trait", {
+                chip.exists && chip.isSelected
+            }) else { throw UIStateError.unavailable }
+            XCTAssertTrue(chip.isSelected)
+            XCTAssertTrue(chip.label.contains(title), "Unexpected label: \(chip.label)")
+        }
+
+        // The existing ranking entry still opens its real time-range menu.
+        try tap(try revealSort("toplist", in: app, strip: strip))
+        let week = button("home.topRange.1w", in: app)
+        try tap(week)
+        try requireHittable(button("home.togglePurity", in: app))
+    }
+
+    func testDockSwitchesBetweenAllFourRootDestinations() throws {
+        let app = try launchHome()
+        defer { app.terminate() }
+        for index in [1, 2, 3, 0] {
+            try selectTab(index, in: app)
+            switch index {
+            case 1:
+                try requireExists(app.descendants(matching: .any)
+                    .matching(identifier: "discover.section.space").firstMatch)
+            case 2:
+                try requireExists(app.descendants(matching: .any)
+                    .matching(identifier: "favorites.screen").firstMatch)
+            case 3:
+                try requireExists(app.descendants(matching: .any)
+                    .matching(identifier: "settings.appearance").firstMatch)
+            default:
+                try requireHittable(button("home.togglePurity", in: app))
+            }
+            try requireHittable(button("navigation.search", in: app))
+        }
+    }
+
+    func testSearchSheetOpensAndClosesFromEveryDockDestination() throws {
+        let app = try launchHome()
+        defer { app.terminate() }
+        for index in 0...3 {
+            try selectTab(index, in: app)
+            try tap(button("navigation.search", in: app))
+            let field = app.textFields.matching(identifier: "search.field").firstMatch
+            try requireHittable(field)
+            let searchBar = app.navigationBars["搜索"]
+            try requireExists(searchBar)
+            // WallpaperSearchView's confirmation toolbar currently has no ID.
+            // Scope its public Chinese title to the search navigation bar instead.
+            try tap(searchBar.buttons["完成"])
+            guard wait("Search sheet must dismiss without changing the selected tab", {
+                !field.exists && self.button("navigation.tab.\(index)", in: app).isSelected
+                    && self.button("navigation.search", in: app).isHittable
+            }) else { throw UIStateError.unavailable }
+        }
+    }
+
+    func testPurityExpansionPersistsAcrossRelaunchAndRestoresOriginalValue() throws {
+        let app = try launchHome()
+        let original = try expansion(in: app)
+        defer { restoreExpansion(original, in: app); app.terminate() }
+
+        // Do not pass a home.showsPurity launch override: this must test AppStorage.
+        try tap(button("home.togglePurity", in: app))
+        try expectExpansion(original.opposite, in: app)
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 5))
+        app.launch()
+        XCTAssertEqual(try expansion(in: app), original.opposite,
+                       "home.showsPurity must survive process termination and launch.")
+        try expectExpansion(original.opposite, in: app)
+        // The defer restores and verifies the exact original value, even after a failure.
+    }
+
+    private func launchHome() throws -> XCUIApplication {
+        let app = XCUIApplication()
+        // Real public SFW preference only; no test mode, mock feed, API key or preview flags.
+        // Never override home.showsPurity, including on the second launch.
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_Hans_CN",
+                               "-discover.purity", "sfw"]
+        app.launch()
+        try requireHittable(button("home.togglePurity", in: app))
+        return app
+    }
+
+    private func button(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(identifier: identifier).firstMatch
+    }
+
+    private func selectedSorts(in app: XCUIApplication) -> [String] {
+        sorts.filter {
+            let chip = button("home.sort.\($0)", in: app)
+            return chip.exists && chip.isSelected
+        }
+    }
+
+    private func expansion(in app: XCUIApplication) throws -> Expansion {
+        let toggle = button("home.togglePurity", in: app)
+        try requireHittable(toggle)
+        guard wait("Toggle must expose 已展开 or 已收起 as its accessibilityValue", {
+            (toggle.value as? String).flatMap(Expansion.init(rawValue:)) != nil
+        }), let value = toggle.value as? String, let state = Expansion(rawValue: value) else {
+            throw UIStateError.unavailable
+        }
+        return state
+    }
+
+    private func expectExpansion(_ expected: Expansion, in app: XCUIApplication) throws {
+        let toggle = button("home.togglePurity", in: app)
+        let safe = button("home.purity.sfw", in: app)
+        let filters = button("home.filters", in: app)
+        guard wait("Second-row visibility must match \(expected.rawValue)", {
+            guard toggle.exists, toggle.value as? String == expected.rawValue else { return false }
+            if expected == .expanded {
+                return safe.exists && safe.isHittable && filters.exists && filters.isHittable
+            }
+            return !safe.exists && !filters.exists
+        }) else { throw UIStateError.unavailable }
+        XCTAssertEqual(toggle.value as? String, expected.rawValue)
+        if expected == .expanded {
+            XCTAssertTrue(safe.isSelected, "Acceptance stays on the public SFW UI preference.")
+        }
+    }
+
+    private func restoreExpansion(_ original: Expansion, in app: XCUIApplication) {
+        do {
+            if app.state != .runningForeground { app.launch() }
+            if try expansion(in: app) != original {
+                try tap(button("home.togglePurity", in: app))
+            }
+            try expectExpansion(original, in: app)
+        } catch {
+            XCTFail("Could not restore the original home.showsPurity UI state.")
+        }
+    }
+
+    private func selectTab(_ index: Int, in app: XCUIApplication) throws {
+        try tap(button("navigation.tab.\(index)", in: app))
+        guard wait("Dock must select \(tabLabels[index])", {
+            let tab = self.button("navigation.tab.\(index)", in: app)
+            return tab.exists && tab.isHittable && tab.isSelected
+        }) else { throw UIStateError.unavailable }
+        XCTAssertEqual(button("navigation.tab.\(index)", in: app).label, tabLabels[index])
+    }
+
+    private func sortStrip(in app: XCUIApplication) throws -> XCUIElement {
+        let strip = app.scrollViews.matching(identifier: "home.sortMenu").firstMatch
+        try requireHittable(strip)
+        return strip
+    }
+
+    private func revealSort(_ sort: String, in app: XCUIApplication,
+                            strip: XCUIElement) throws -> XCUIElement {
+        let chip = button("home.sort.\(sort)", in: app)
+        for _ in 0..<4 {
+            if chip.exists && chip.isHittable { return chip }
+            strip.swipeLeft()
+        }
+        for _ in 0..<4 {
+            if chip.exists && chip.isHittable { return chip }
+            strip.swipeRight()
+        }
+        try requireHittable(chip)
+        return chip
+    }
+
+    private func tap(_ element: XCUIElement) throws {
+        try requireHittable(element)
+        element.tap()
+    }
+
+    private func requireExists(_ element: XCUIElement) throws {
+        guard wait("Required UI element must become accessible", {
+            element.exists
+        }) else { throw UIStateError.unavailable }
+    }
+
+    private func requireHittable(_ element: XCUIElement) throws {
+        guard wait("Required UI element must become hittable", {
+            element.exists && element.isHittable
+        }) else { throw UIStateError.unavailable }
+    }
+
+    @discardableResult
+    private func wait(_ message: String, _ condition: @escaping () -> Bool,
+                      file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in condition() }, object: nil)
+        let completed = XCTWaiter.wait(for: [expectation], timeout: 8) == .completed
+        if !completed { XCTFail(message, file: file, line: line) }
+        return completed
+    }
+}

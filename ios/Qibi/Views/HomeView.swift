@@ -6,13 +6,13 @@ import SwiftUI
 struct HomeView: View {
     @StateObject private var feed = FeedStore()
     @EnvironmentObject private var access: AccessStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("discover.sort") private var kind: FeedKind = .latest
     @AppStorage("discover.category") private var categoryRaw = WallpaperCategory.all.rawValue
     @AppStorage("discover.minimum") private var minimumRaw = MinimumResolution.any.rawValue
     @AppStorage("discover.ratio") private var ratioRaw = AspectRatioFilter.any.rawValue
     @AppStorage("discover.purity") private var purityRaw = PurityFilter.sfw.rawValue
     @AppStorage("home.topRange") private var range: TopRange = .oneWeek
-    @AppStorage("home.order") private var order: SearchOrder = .descending
     @AppStorage("home.showsPurity") private var showsPurity = true
     @State private var activeRequestID: String?
     @State private var imageRetryEpoch = 0
@@ -24,7 +24,7 @@ struct HomeView: View {
                       minimum: MinimumResolution(rawValue: minimumRaw) ?? .any,
                       ratio: AspectRatioFilter(rawValue: ratioRaw) ?? .any,
                       purity: PurityFilter(rawValue: purityRaw) ?? .sfw,
-                      topRange: range, order: order)
+                      topRange: range, order: .descending)
     }
     private var filters: SearchFilters {
         var value = preferredFilters
@@ -34,7 +34,7 @@ struct HomeView: View {
     private var requestID: String {
         [kind.rawValue, filters.category.rawValue, filters.minimum.rawValue,
          filters.ratio.rawValue, filters.purity.rawValue, range.rawValue,
-         order.rawValue, access.revision.uuidString].joined(separator: "\u{001F}")
+         access.revision.uuidString].joined(separator: "\u{001F}")
     }
     private var visible: [Wallpaper] {
         guard activeRequestID == requestID else { return [] }
@@ -86,8 +86,11 @@ struct HomeView: View {
         .onAppear {
             #if DEBUG
             let args = ProcessInfo.processInfo.arguments
-            if args.contains("--qibi-preview-home") { kind = .random }
-            if args.contains("--qibi-preview-toplist") { kind = .toplist }
+            if args.contains("--qibi-preview-home") { kind = .random; showsPurity = true }
+            if args.contains("--qibi-preview-toplist") { kind = .toplist; showsPurity = true }
+            if args.contains("--qibi-preview-favorites") { kind = .favorites; showsPurity = true }
+            if args.contains("--qibi-preview-views") { kind = .views; showsPurity = true }
+            if args.contains("--qibi-preview-purity-collapsed") { kind = .random; showsPurity = false }
             if args.contains("--qibi-preview-filters") { showsFilters = true }
             #endif
         }
@@ -104,30 +107,34 @@ struct HomeView: View {
                             sortChip(.latest)
                             sortChip(.popular)
                             rankingMenu.id(FeedKind.toplist.rawValue)
+                            sortChip(.favorites)
+                            sortChip(.views)
                         }
                         .padding(.horizontal, 1)
                     }
+                    .accessibilityIdentifier("home.sortMenu")
+                    .onAppear { proxy.scrollTo(kind.rawValue, anchor: .center) }
                     .onChange(of: kind) { _, value in proxy.scrollTo(value.rawValue, anchor: .center) }
                 }
-                Menu {
-                    Picker("显示顺序", selection: $order) {
-                        ForEach(SearchOrder.allCases) { value in
-                            Text(value.title).tag(value)
-                        }
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        showsPurity.toggle()
                     }
-                    .disabled(kind == .random)
-                    Button(showsPurity ? "收起内容分级" : "展开内容分级") { showsPurity.toggle() }
-                    Button("打开筛选", systemImage: "line.3.horizontal.decrease") { showsFilters = true }
                 } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 21, weight: .semibold))
+                    Image(systemName: showsPurity ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 20, weight: .semibold))
                         .frame(width: 46, height: 46)
                         .qibiGlass(cornerRadius: 24, interactive: true)
                 }
-                .accessibilityLabel(kind == .random ? "随机排序，显示与筛选选项" : "\(order.title)，排序与显示选项")
-                .accessibilityIdentifier("home.sortOptions")
+                .buttonStyle(.plain)
+                .accessibilityLabel(showsPurity ? "收起内容分级" : "展开内容分级")
+                .accessibilityValue(showsPurity ? "已展开" : "已收起")
+                .accessibilityHint("只控制第二排内容分级的显示，不更改排序或筛选")
+                .accessibilityIdentifier("home.togglePurity")
             }
-            if showsPurity { purityBar }
+            if showsPurity {
+                purityBar.transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 5)
@@ -205,13 +212,6 @@ struct HomeView: View {
             .accessibilityLabel("筛选方向、类型及分辨率")
             .accessibilityIdentifier("home.filters")
         }
-        .contextMenu {
-            Button {
-                order = order == .descending ? .ascending : .descending
-            } label: {
-                Label(order == .descending ? "改为升序" : "改为降序", systemImage: "arrow.up.arrow.down")
-            }
-        }
     }
 
     private func purityChip(_ title: String, value: PurityFilter, sample: String) -> some View {
@@ -254,7 +254,7 @@ struct HomeView: View {
         minimumRaw = selection.minimum.rawValue
         ratioRaw = selection.ratio.rawValue
         purityRaw = selection.purity.rawValue
-        // Ranking period and order belong to the feed, not the filter reset.
+        // Home owns the ranking period; all home modes deliberately use descending order.
     }
 
     private func refresh() async {
