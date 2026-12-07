@@ -59,7 +59,7 @@ jobs:
           script: |
             ./gradlew --no-daemon --console=plain connectedDebugAndroidTest
             mkdir -p logs/screenshots
-            adb pull /sdcard/Android/data/io.github.louisvuittonty.qibi.debug/files/screenshots/. logs/screenshots/
+            adb pull /sdcard/Pictures/QibiSmoke/. logs/screenshots/
       - name: Audit APK architecture, permissions and signing
         run: python3 ../scripts/verify_android.py --root .
       - name: Upload APKs, checksums and audit

@@ -1,7 +1,11 @@
 package io.github.louisvuittonty.qibi
 
+import android.content.ContentValues
 import android.content.Context
+import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -297,5 +301,29 @@ class QibiSmokeTest {
         val output = File(directory, "$name.png")
         assertTrue("UiDevice failed to capture $name", device.takeScreenshot(output))
         assertTrue("Screenshot file is missing or empty: $name", output.isFile && output.length() > 8)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = instrumentation.targetContext.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "qibi-smoke-$name.png")
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/QibiSmoke")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)) {
+                "Cannot publish emulator screenshot $name"
+            }
+            try {
+                resolver.openOutputStream(uri, "w").use { target ->
+                    requireNotNull(target) { "Cannot open screenshot destination $name" }.use { sink ->
+                        output.inputStream().use { source -> source.copyTo(sink) }
+                    }
+                }
+                val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                check(resolver.update(uri, ready, null, null) == 1) { "Cannot publish screenshot $name" }
+            } catch (error: Throwable) {
+                resolver.delete(uri, null, null)
+                throw error
+            }
+        }
     }
 }
