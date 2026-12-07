@@ -124,7 +124,7 @@ struct FloatingNavigationBar: View {
             Button(action: openSearch) {
                 searchSymbol.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .buttonStyle(GlassButtonStyle(.regular.interactive(!reduceMotion)))
+            .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             .buttonSizing(.flexible)
             .frame(width: searchSide, height: searchSide)
