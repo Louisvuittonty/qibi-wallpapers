@@ -1,106 +1,68 @@
 # 栖壁 Qibi
 
-一款从零编写的简体中文 iOS 壁纸应用，基于 SwiftUI 与 Wallhaven 公开 API。
+**为屏幕寻找一处风景。** 独立实现的 Wallhaven 壁纸客户端，提供原生 iOS 和 Android 界面。
 
-**无内购、无广告、无账号系统、无第三方统计 SDK。**
+[![iOS](https://github.com/Louisvuittonty/qibi-wallpapers/actions/workflows/ios.yml/badge.svg)](https://github.com/Louisvuittonty/qibi-wallpapers/actions/workflows/ios.yml)
+[![Android](https://github.com/Louisvuittonty/qibi-wallpapers/actions/workflows/android.yml/badge.svg)](https://github.com/Louisvuittonty/qibi-wallpapers/actions/workflows/android.yml)
 
-这不是原 Wallhaven iOS 应用的修改包、解锁包或官方客户端。没有复制上传 IPA 的程序、图标或其他素材，也不涉及原应用的购买权益。
+**简体中文 · 无内购 · 无广告 · 无第三方统计 · 无开发者后端**
+
+不是 Wallhaven 官方应用，也不是其他客户端的解锁／修改包。代码、图标和原生界面独立实现，不继承或检查其他应用的购买权益。
+
+## 下载
+
+在 [Releases](https://github.com/Louisvuittonty/qibi-wallpapers/releases) 获取已验证版本、SHA-256 和验证说明。最新提交不一定等于最新完成验收的安装包；具体状态以相应 Release 报告为准。
+
+| 平台 | 安装包 | 系统要求 | 签名说明 |
+|---|---|---|---|
+| iOS / iPadOS | `Qibi_1.3.0_unsigned.ipa` | 17.0+ | 未签名，需自行合法签名安装 |
+| Android | `Qibi_Android_1.0.0_debug.apk` | Android 8.0+ / API 26 | 可安装测试包，非正式发行签名 |
+| Android | `Qibi_Android_1.0.0_release_unsigned.apk` | Android 8.0+ / API 26 | 未签名 Release，需自行签名后安装 |
+
+Android 测试包使用 `.debug` 包名，可以与自行签名的 Release 并存。CI 调试证书不是长期发行证书，不保证跨运行覆盖更新；遇到签名冲突不要先卸载，以免丢失收藏。iOS 升级也应保持原包名和签名配置覆盖安装。
 
 ## 功能
 
-- **1.3.0：四标签悬浮玻璃导航，原发现列表改为首页，新增主题发现与独立搜索入口。**
-- 首页支持随机、最新、热门（官方 hot）与排行榜；排行榜覆盖近 1 天、3 天、1 周、1/3/6 个月与 1 年。
-- 发现页提供太空、摄影、自然、抽象等横向主题卡片及“查看全部”。预览固定公开 SFW。
-- 英文关键词搜索、中文主题映射与本机搜索历史。
-- 综合 / 动漫 / 人物可组合筛选；横向、纵向、最低分辨率筛选。
-- 按图片原始宽高分配的自适应瀑布流，大图缩放预览、壁纸详情、原站与来源链接。
-- 本机收藏与收藏内搜索。
-- 按需申请相册“仅添加”权限，保存原站原图，单张最大 50 MiB。
-- 分享原站链接；浅色、深色和跟随系统主题。
-- 中文错误提示与重试，不绕过原站限流或内容限制。
-- 可选 Wallhaven API Key、原站验证和内容分级筛选。
-- **1.2.0：记住已验证授权与内容分级、iOS 26 原生液态玻璃、分阶段连接诊断。**
+- **首页**：随机、最新、热门（官方 `hot`）、排行榜；七个排行时段从近 1 天到近 1 年，翻页保留筛选及随机种子。
+- **发现**：太空、摄影、自然、抽象等横向主题卡片与完整合集；预览固定为公开 SFW，不继承个人密钥或敏感偏好。
+- **搜索与筛选**：关键词／原站标签语法、中文主题映射和本机历史；综合／动漫／人物非空组合，横向／纵向、比例及最低分辨率。
+- **浏览**：原始尺寸驱动的稳定瀑布流、详情大图缩放、本机收藏和原站链接分享。
+- **保存**：下载原图，50 MiB 上限。iOS 使用“仅添加”相册权限；Android 10+ 写入 MediaStore，Android 8–9 由用户选择文件位置，不申请读取图库或所有文件权限。
+- **内容访问**：可选个人 Wallhaven API Key、官方验证、主动敏感内容授权与本机记忆；确定授权撤销后隐藏敏感内容但保留收藏记录。
+- **外观**：深色、浅色、跟随系统。iOS 26 为原生 Liquid Glass；旧 iOS 和 Android 使用各自原生材质，不宣称安卓具有苹果系统效果。
 
-## 使用密钥和 NSFW 筛选
+两端共用产品行为与 API 协议，分别原生实现；没有 WebView 套壳，也没有账号登录、云同步、小组件或自动换壁纸。这里的“同步到 GitHub”指源码、构建流程和发行文件，**不会同步个人密钥、收藏或搜索历史**。
 
-1. 在 [Wallhaven 官方账户设置](https://wallhaven.cc/settings/api) 获取自己的 API Key，不要发送到聊天或提交到仓库。
-2. 在栖壁「设置 → API Key 与内容」保存到钥匙串；保存后自动验证，也可手动点验证。验证仅访问账户设置接口，不读取图片，不应用原站默认筛选。
-3. 在同一页面确认成年且当地允许后开启敏感内容；到「首页 → 筛选 → 内容级别」选择 **成人 · NSFW**，也可按需选择 SFW + Sketchy 或全部，再点「应用」。
-
-默认仍为 SFW，访客浏览不需要密钥。首次验证和确认后，本机会记住授权及上次选择的内容分级；重启不再要求手动重新验证、开启。后台复验不会因临时网络错误删除已记住的选择。关闭访问、替换或删除密钥会隐藏这类内容，保留收藏记录；原站明确拒绝授权时会暂停访问。内容分级以 Wallhaven 为准，本应用不绕过原站权限或当地限制。
-
-不提供注册、账号密码登录、上传、云同步、小组件或自动设置系统壁纸。
-
-### 无法使用时
-
-打开「设置 → 连接诊断」，点击开始检查，再分享脱敏报告。它会分别检查公开图库、详情、SFW 图片 CDN、已保存密钥以及已获准的 NSFW 列表元数据；不下载 NSFW 图片，不在报告中包含密钥、账号资料或图片链接。公开 API 成功不代表图片 CDN 或设备网络也正常，重签工具的钥匙串权限也需分别确认。
-
-## 运行要求
-
-- iPhone / iPad：iOS / iPadOS 17.0 或更新。
-- 构建：macOS + Xcode 26.2 或更新，Python 3；CI 固定 Xcode 26.2。
-- iOS 26 使用系统原生 Liquid Glass；iOS 17/18 使用系统材质兼容外观。
-- 不依赖 CocoaPods、Swift Package Manager 包或 XcodeGen。
-- 普通 iPhone 上安装必须由使用者自行签名；“未签名”不代表免签安装。
-
-## 构建未签名 IPA
-
-```sh
-python3 scripts/generate_project.py
-bash scripts/build_unsigned.sh
-```
-
-成功后生成 `dist/Qibi_1.3.0_unsigned.ipa`。脚本明确关闭代码签名；不用开发者证书、描述文件或 Apple ID，也不执行签名导出。
-
-Xcode 中也可以打开 `Qibi.xcodeproj`，选择 `Qibi` scheme。若要自行签名安装，请自行设置唯一 Bundle Identifier 和开发团队；不要把证书或私钥提交到仓库。
-
-### GitHub Actions
-
-打开仓库的 **Actions → Build unsigned IPA → Run workflow**（工作流实际名称以界面为准），或推送源码变更。工作流在 GitHub 的标准 macOS runner 上执行模拟器测试，再编译真机 arm64 应用并打包。成功运行的 Artifacts 中包含未签名 IPA、校验和及构建记录。
-
-只读仓库权限，无部署操作，无签名密钥。公开仓库中的普通 GitHub-hosted runner 按 GitHub 的公开仓库政策提供；本工程不启用 larger runner 或付费构建服务。
-
-## 目录
+## 仓库结构
 
 ```text
-Qibi/
-  QibiApp.swift          应用入口
-  Models/               壁纸与搜索参数
-  Services/             API、图片加载、照片保存
-  Stores/               分页状态与本地收藏
-  Views/                原生 SwiftUI 界面
-  Resources/            独立图标、权限说明、隐私清单
-Tests/                  离线 XCTest + 无密钥 SFW 实网集成测试
-scripts/                工程生成、测试与打包脚本
-.github/workflows/      macOS CI
+ios/                     SwiftUI 应用、Xcode 工程、140 项 XCTest
+  Qibi/  Tests/  scripts/
+android/                 Kotlin + Jetpack Compose 应用、Gradle Wrapper、测试
+  app/src/main/          界面、网络、加密存储与导出
+  app/src/test/          离线 JVM 回归
+  app/src/androidTest/   真实模拟器冒烟与截图
+scripts/                 跨平台产物检查
+docs/                    构建、架构、隐私和验证文档
+.github/workflows/       iOS 与 Android 独立 CI
 ```
 
-## 数据与隐私
+本次整理移动目录但保留 Git 历史，不重写旧提交或删除旧版本。iOS 子目录内工程及脚本仍可独立使用。
 
-- 搜索和图片请求直连 `wallhaven.cc` 及其 HTTPS 图片域名，没有额外代理或开发者后端。
-- 对方会收到网络请求所需的 IP、搜索词等，并按其[隐私政策](https://wallhaven.cc/privacy-policy)处理。
-- 收藏 JSON 保存在 Application Support；主题偏好保存在 UserDefaults。密钥只持久保存在本机钥匙串（解锁时可读、不进行 iCloud 同步），仅通过 `X-API-Key` 请求头发往官方 Wallhaven API，不写进 URL、日志、图片请求或分享链接。签名身份改变可能需要重新录入密钥。
-- 收藏不是原图备份：离线时图片不保证可用。卸载会移除本机收藏。
-- 照片权限仅在点击保存时申请，只添加图片，不读取整个照片库。
-- 原图保存使用临时文件，完成或失败后清理；预览缩图以控制内存。
-- 原站 API 当前公布限额为每分钟 45 次。收到 429 后提示等待，不轮换身份或绕过限流。
+## 开发与验证
 
-## 使用说明
+- [双平台构建指南](docs/BUILDING.md)
+- [架构与安全边界](docs/ARCHITECTURE.md)
+- [隐私说明](docs/PRIVACY.md)
+- [版本变更](CHANGELOG.md)
+- [iOS 使用与构建](ios/README.md) · [iOS 验收清单](ios/ACCEPTANCE.md)
+- [Android 使用与构建](android/README.md)
+- [问题反馈](https://github.com/Louisvuittonty/qibi-wallpapers/issues/new/choose)
 
-1. 打开“首页”浏览随机、最新、热门或排行榜；点排行榜可选择七个时间范围。
-2. “发现”展示太空、摄影、自然、抽象等主题，横向滚动并点“查看全部”进入完整图库。
-3. 点底部独立搜索按钮输入关键词。类型可组合，横向/纵向与最低分辨率同时生效。
-4. 详情页点爱心加入本机收藏，点保存下载原图。
-5. 保存后在系统“照片”的分享菜单中选择“用作墙纸”。本应用不会自动修改系统壁纸。
+CI 先运行真实编译及测试再上传产物，不用伪造 APK／IPA 替代失败。测试与截图不等于实体设备验收；重签安装、钥匙串／KeyStore、相册和不同网络仍需设备检查。
 
-## 独立性与图片权利
+## 密钥、版权与独立性
 
-代码、界面和图标为本次项目独立实现，不包含上传 IPA 的内容；应用拥有独立包名 `io.github.louisvuittonty.qibi`，不会覆盖原应用或读取其付费状态。
+从 [Wallhaven 官方设置](https://wallhaven.cc/settings/api) 获取自己的密钥，**不要发到聊天、Issue、日志或提交到 GitHub**。密钥仅以官方 `X-API-Key` 头发送到 API，不进入 URL、图片请求或分享链接。敏感内容需要个人权限、主动确认成年及当地合法；不绕过原站限制或限流。
 
-Wallhaven 中的图片归各自权利人所有。公开可访问不等于允许商用或再分发；使用前请自行确认授权。仓库不附带壁纸图片。原站[使用条款](https://wallhaven.cc/terms)、[API 文档](https://wallhaven.cc/help/api)仍适用。
-
-本仓库公开可见，但未另行授予第三方图片许可；代码的正式发布许可由仓库所有者决定。
-
-## 验证边界
-
-编译、测试和产物校验以具体 GitHub Actions 运行及随交付附带的验证报告为准。模拟器测试不等同于实体设备测试；重签安装、照片授权与保存、不同网络环境下的完整体验仍需实际设备验收。
+图片版权归各自权利人，公开可访问不代表可以商用或再分发。仓库不附带壁纸图库；使用仍受 [Wallhaven 条款](https://wallhaven.cc/terms) 与图片许可约束。此仓库尚未另行声明开源许可证，公开可见不自动构成额外授权。

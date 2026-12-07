@@ -1,0 +1,81 @@
+name: Android · Test and APKs
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'scripts/verify_android.py', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', 'scripts/verify_android.py', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify Gradle wrapper integrity
+        run: echo '2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046  gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+      - name: Build, lint and JVM unit tests
+        run: |
+          mkdir -p logs
+          set -o pipefail
+          ./gradlew --no-daemon --console=plain testDebugUnitTest lintDebug assembleDebug assembleRelease assembleDebugAndroidTest 2>&1 | tee logs/build.log
+      - name: Enable hardware accelerated emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Real Android 15 emulator smoke tests and screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          working-directory: android
+          script: |
+            ./gradlew --no-daemon --console=plain connectedDebugAndroidTest
+            mkdir -p logs/screenshots
+            adb pull /sdcard/Android/data/io.github.louisvuittonty.qibi.debug/files/screenshots/. logs/screenshots/
+      - name: Audit APK architecture, permissions and signing
+        run: python3 ../scripts/verify_android.py --root .
+      - name: Upload APKs, checksums and audit
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qibi-Android-1.0.0
+          path: android/dist/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload diagnostics on success or failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-diagnostics-${{ github.run_attempt }}
+          path: |
+            android/logs/
+            android/app/build/reports/
+            android/app/build/test-results/
+            android/app/build/outputs/androidTest-results/
+          if-no-files-found: warn
+          retention-days: 14

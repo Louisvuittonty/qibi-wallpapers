@@ -1,8 +1,11 @@
-name: Build unsigned IPA
+name: iOS · Test and unsigned IPA
 
 on:
   push:
     branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 permissions:
@@ -16,6 +19,9 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,8 +46,8 @@ jobs:
         with:
           name: Qibi-1.3.0-unsigned
           path: |
-            dist/Qibi_1.3.0_unsigned.ipa
-            dist/Qibi_1.3.0_unsigned.ipa.sha256
+            ios/dist/Qibi_1.3.0_unsigned.ipa
+            ios/dist/Qibi_1.3.0_unsigned.ipa.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Upload diagnostics, including on failure
@@ -50,7 +56,7 @@ jobs:
         with:
           name: Qibi-diagnostics-${{ github.run_attempt }}
           path: |
-            logs/
-            build/TestResults.xcresult/
+            ios/logs/
+            ios/build/TestResults.xcresult/
           if-no-files-found: warn
           retention-days: 7

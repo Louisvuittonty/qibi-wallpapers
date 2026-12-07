@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">栖壁</string>
+    <color name="launcher_background">#DDF1E8</color>
+    <style name="Theme.Qibi" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">#287D65</item>
+        <item name="android:windowBackground">#F8FAF9</item>
+    </style>
+</resources>
