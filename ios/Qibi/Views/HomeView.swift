@@ -60,6 +60,7 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            .scrollClipDisabled()
             .accessibilityIdentifier("home.wallpaperScroll")
             .onChange(of: requestID) { _, _ in scroll.scrollTo("home.top", anchor: .top) }
             .refreshable {

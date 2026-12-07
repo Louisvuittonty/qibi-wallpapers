@@ -118,6 +118,10 @@ struct FloatingNavigationBar: View {
             label.background {
                 fallbackSelectionLens.padding(.horizontal, 2)
             }
+        } else if opaqueControls {
+            label
+                .background(QibiTheme.surface, in: Capsule())
+                .overlay { Capsule().strokeBorder(Color.primary, lineWidth: 1) }
         } else {
             label
                 .background(.ultraThinMaterial, in: Capsule())

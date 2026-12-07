@@ -82,10 +82,11 @@ final class HomeNavigationUITests: XCTestCase {
             cards.count > 0
         }) else { throw UIStateError.unavailable }
         let headerY = sortRail.frame.minY
-        let card = cards.firstMatch
+        let cardID = cards.firstMatch.identifier
+        let card = app.buttons.matching(identifier: cardID).firstMatch
         let cardY = card.frame.minY
         let start = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.76))
-        let end = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.53))
+        let end = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.61))
         start.press(forDuration: 0.05, thenDragTo: end)
 
         try requireHittable(sortRail)

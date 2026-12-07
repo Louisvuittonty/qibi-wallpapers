@@ -6,6 +6,9 @@ struct FiltersView: View {
     @EnvironmentObject private var access: AccessStore
     @State private var draft: SearchFilters
     @State private var showsAdvanced: Bool
+    @ScaledMetric(relativeTo: .subheadline) private var directionMinWidth: CGFloat = 96
+    @ScaledMetric(relativeTo: .subheadline) private var directionIconHeight: CGFloat = 46
+    @ScaledMetric(relativeTo: .subheadline) private var directionLabelHeight: CGFloat = 24
     private let apply: (SearchFilters) -> Void
     private let categories: [WallpaperCategory] = [.general, .anime, .people]
     private let orientations: [AspectRatioFilter] = [.any, .landscape, .portrait]
@@ -101,27 +104,28 @@ struct FiltersView: View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeading("方向")
             GeometryReader { geometry in
-                let cellWidth = max(96, min(120, (geometry.size.width - 18) / 3))
+                let cellWidth = max(directionMinWidth, (geometry.size.width - 12) / 3)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    QibiGlassControls(spacing: 4) {
+                    QibiGlassControls(spacing: 12) {
                         HStack(spacing: 4) {
                             ForEach(orientations) { ratio in
                                 let selected = draft.ratio == ratio
                                 Button { draft.ratio = ratio } label: {
-                                    VStack(spacing: 7) {
+                                    VStack(spacing: 8) {
                                         Image(systemName: orientationSymbol(ratio))
                                             .font(.system(size: 26, weight: .regular))
-                                            .frame(height: 34)
+                                            .frame(width: cellWidth, height: directionIconHeight)
+                                            .qibiGlass(cornerRadius: 26,
+                                                       tint: selected ? QibiTheme.accent.opacity(0.24) : nil,
+                                                       interactive: true)
                                         Text(orientationTitle(ratio))
                                             .font(.subheadline.weight(.semibold))
+                                            .frame(width: cellWidth)
+                                            .frame(minHeight: directionLabelHeight)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                     .foregroundStyle(.primary)
-                                    .frame(width: cellWidth, height: 82)
-                                    .contentShape(Capsule())
-                                    .qibiGlass(cornerRadius: 24,
-                                               tint: selected ? QibiTheme.accent.opacity(0.24) : nil,
-                                               interactive: true)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityElement(children: .ignore)
@@ -138,7 +142,7 @@ struct FiltersView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("filters.ratio")
             }
-            .frame(height: 90)
+            .frame(height: directionIconHeight + directionLabelHeight + 20)
 
             if !orientations.contains(draft.ratio) {
                 Text("已选：\(draft.ratio.title)，可在高级筛选中调整。")

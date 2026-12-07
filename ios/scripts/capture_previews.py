@@ -30,6 +30,7 @@ for name, appearance, args in [
     ('discover-dark', 'dark', ['--qibi-preview-discover']),
     ('discover-light', 'light', ['--qibi-preview-discover']),
     ('home-filters-dark', 'dark', ['--qibi-preview-filters']),
+    ('home-filters-light', 'light', ['--qibi-preview-filters']),
     ('search-dark', 'dark', ['--qibi-preview-search']),
     # Last: this preview intentionally changes the persisted second-row visibility.
     ('home-purity-collapsed-dark', 'dark', ['--qibi-preview-home', '--qibi-preview-purity-collapsed']),
@@ -42,4 +43,4 @@ for name, appearance, args in [
     time.sleep(16 if name.startswith('discover') else 12 if name.startswith('home') else 5)
     sim('io', udid, 'screenshot', out / (name + '.png'))
 sim('terminate', udid, 'io.github.louisvuittonty.qibi')
-print('Captured 12 real iOS screenshots: home (favorites, views, collapsed purity), ranking, discovery, filters, search and settings; public SFW only, no credentials supplied.')
+print('Captured 13 real iOS screenshots: home (favorites, views, collapsed purity), ranking, discovery, filters (light and dark), search and settings; public SFW only, no credentials supplied.')

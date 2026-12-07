@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    # Pin the standard Intel image while the default arm64 pool is capacity-limited.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     defaults:
       run:

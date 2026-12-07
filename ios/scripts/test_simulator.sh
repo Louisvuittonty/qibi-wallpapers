@@ -68,4 +68,5 @@ xcodebuild -project Qibi.xcodeproj -scheme Qibi -configuration Debug \
   -maximum-concurrent-test-simulator-destinations 1 \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
   test 2>&1 | tee "$LOG/test.log"
+xcrun xcresulttool export attachments --path "$RESULT" --output-path "$LOG/ui-test-attachments"
 echo "XCTest succeeded. Results: $RESULT"
