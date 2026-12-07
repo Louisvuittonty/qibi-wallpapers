@@ -46,6 +46,7 @@ class QibiSmokeTest {
         assertBlankMaskedKey()
         compose.onNodeWithTag("settings.key.save").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithTag("settings.key.verify").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("settings.key.delete").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithTag("settings.consent").performScrollTo().assertIsOff().assertIsNotEnabled()
         compose.onNodeWithText("尚未保存密钥 · 访客 SFW 模式").assertExists()
         navigate("home")
@@ -200,6 +201,7 @@ class QibiSmokeTest {
         assertBlankMaskedKey()
         compose.onNodeWithTag("settings.key.save").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithTag("settings.key.verify").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("settings.key.delete").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithTag("settings.consent").performScrollTo().assertIsOff().assertIsNotEnabled()
         // Surface the real scrollable diagnostic control without starting three network checks.
         compose.onNodeWithTag("settings.diagnostics").performScrollTo()

@@ -46,9 +46,8 @@ def audit(root):
         info = run(aapt, 'dump', 'badging', original).stdout
         assert f"package: name='{package}'" in info
         assert "versionCode='1'" in info
-        sdk_metadata = [line for line in info.splitlines() if 'sdkVersion' in line or 'targetSdkVersion' in line]
-        assert "sdkVersion:'26'" in info and "targetSdkVersion:'35'" in info, \
-            f"Unexpected min/target SDK badging: {sdk_metadata!r}"
+        sdk_metadata = [line for line in info.splitlines() if 'targetSdkVersion' in line]
+        assert "targetSdkVersion:'35'" in info, f"Unexpected target SDK badging: {sdk_metadata!r}"
         assert "application-label:'栖壁'" in info
         permissions = set(re.findall(r"uses-permission: name='([^']+)'", info))
         forbidden = {'android.permission.READ_EXTERNAL_STORAGE', 'android.permission.WRITE_EXTERNAL_STORAGE',
@@ -57,6 +56,15 @@ def audit(root):
                      'com.android.vending.BILLING', 'com.google.android.gms.permission.AD_ID'}
         assert not (permissions & forbidden), permissions & forbidden
         manifest = run(aapt, 'dump', 'xmltree', '--file', 'AndroidManifest.xml', original).stdout
+        def sdk_number(name):
+            line = next((line for line in manifest.splitlines() if f'android:{name}(' in line), '')
+            assert line, f'Missing android:{name} in APK manifest'
+            value = re.search(r'=\(type 0x10\)(0x[0-9a-fA-F]+|[0-9]+)\s*$', line)
+            assert value, f'Cannot parse android:{name}: {line}'
+            raw = value.group(1)
+            return int(raw, 16) if raw.startswith('0x') else int(raw)
+        assert sdk_number('minSdkVersion') == 26
+        assert sdk_number('targetSdkVersion') == 35
         for field in ['allowBackup', 'usesCleartextTraffic']:
             matching = next(line for line in manifest.splitlines() if 'android:' + field + '(' in line)
             assert matching.strip().endswith('0x0'), matching

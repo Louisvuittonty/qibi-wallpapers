@@ -91,7 +91,7 @@ internal fun SettingsScreen(repository: QibiRepository, preferences: Preferences
                 }
                 TextButton(onClick = { keyDraft = ""; action { repository.verifyApiKey() } }, enabled = access.hasKey && !access.busy,
                     modifier = Modifier.testTag("settings.key.verify")) { Icon(Icons.Outlined.VerifiedUser, null); Text("测试连接并验证密钥") }
-                TextButton(onClick = { keyDraft = ""; confirmDelete = true }, enabled = !access.busy,
+                TextButton(onClick = { keyDraft = ""; confirmDelete = true }, enabled = access.hasKey && !access.busy,
                     modifier = Modifier.testTag("settings.key.delete")) { Text("删除本机 API key", color = MaterialTheme.colorScheme.error) }
                 if (access.message != null) Text(access.message, style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
