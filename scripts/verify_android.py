@@ -59,7 +59,7 @@ def audit(root):
         def sdk_number(name):
             line = next((line for line in manifest.splitlines() if f'android:{name}(' in line), '')
             assert line, f'Missing android:{name} in APK manifest'
-            value = re.search(r'=\(type 0x10\)(0x[0-9a-fA-F]+|[0-9]+)\s*$', line)
+            value = re.search(r'=(?:\(type 0x10\))?(0x[0-9a-fA-F]+|[0-9]+)\s*$', line)
             assert value, f'Cannot parse android:{name}: {line}'
             raw = value.group(1)
             return int(raw, 16) if raw.startswith('0x') else int(raw)
