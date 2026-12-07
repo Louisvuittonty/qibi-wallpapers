@@ -1,0 +1,48 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qibi-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Regenerate deterministic project
+        run: python3 scripts/generate_project.py
+      - name: Run iPhone simulator XCTest
+        run: bash scripts/test_simulator.sh
+      - name: Build and validate unsigned device IPA
+        run: bash scripts/build_unsigned.sh
+      - name: Upload unsigned IPA and SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qibi-1.0.0-unsigned
+          path: |
+            dist/Qibi_1.0.0_unsigned.ipa
+            dist/Qibi_1.0.0_unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload diagnostics, including on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qibi-diagnostics-${{ github.run_attempt }}
+          path: |
+            logs/
+            build/TestResults.xcresult/
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,61 @@
+#!/bin/bash
+# Pick an installed, available iPhone simulator on iOS 17+, then run hosted XCTest.
+set -Eeuo pipefail
+export LC_ALL=C
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo 'Simulator tests require macOS and full Xcode.' >&2
+  exit 1
+fi
+for tool in xcodebuild xcrun python3; do
+  command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
+done
+mkdir -p logs build
+LOG="$ROOT/logs"
+RESULT="$ROOT/build/TestResults.xcresult"
+trap 'echo "Simulator test failed. Inspect logs/test.log and build/TestResults.xcresult." >&2' ERR
+python3 scripts/generate_project.py | tee "$LOG/generate-project-test.log"
+xcodebuild -version | tee "$LOG/xcode-test-version.log"
+xcrun simctl list devices available --json > "$LOG/simulator-devices.json"
+xcrun simctl list runtimes --json > "$LOG/simulator-runtimes.json"
+UDID="$(python3 - "$LOG" <<'PY'
+import json, os, sys
+from pathlib import Path
+log = Path(sys.argv[1])
+runtimes = json.loads((log / 'simulator-runtimes.json').read_text())['runtimes']
+versions = {}
+for runtime in runtimes:
+    if runtime.get('isAvailable') and '.iOS-' in runtime['identifier']:
+        version = tuple(int(n) for n in runtime['version'].split('.'))
+        if version >= (17, 0):
+            versions[runtime['identifier']] = version
+candidates = []
+for runtime, devices in json.loads((log / 'simulator-devices.json').read_text())['devices'].items():
+    if runtime not in versions:
+        continue
+    for device in devices:
+        is_iphone = 'iPhone' in device.get('deviceTypeIdentifier', '') or device['name'].startswith('iPhone')
+        if device.get('isAvailable') and is_iphone:
+            candidates.append({**device, 'runtime': runtime, 'version': versions[runtime]})
+requested = os.environ.get('SIMULATOR_UDID')
+if requested:
+    candidates = [device for device in candidates if device['udid'] == requested]
+if not candidates:
+    raise SystemExit('No available iPhone simulator on iOS 17+. Install an iOS runtime in Xcode Settings > Components. '
+                     'SIMULATOR_UDID, if set, must identify an available iPhone.')
+chosen = max(candidates, key=lambda d: (d['version'], d['state'] == 'Booted', d['name'], d['udid']))
+(log / 'simulator-selection.json').write_text(json.dumps(chosen, indent=2) + '\n')
+print(chosen['udid'])
+PY
+)"
+xcrun simctl bootstatus "$UDID" -b 2>&1 | tee "$LOG/simulator-boot.log"
+rm -rf "$RESULT"
+xcodebuild -project Qibi.xcodeproj -scheme Qibi -configuration Debug \
+  -sdk iphonesimulator -destination "platform=iOS Simulator,id=$UDID" \
+  -destination-timeout 120 -derivedDataPath "$ROOT/build/simulator" \
+  -resultBundlePath "$RESULT" -parallel-testing-enabled NO \
+  -maximum-concurrent-test-simulator-destinations 1 \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
+  test 2>&1 | tee "$LOG/test.log"
+echo "XCTest succeeded. Results: $RESULT"

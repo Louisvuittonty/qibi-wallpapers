@@ -1,0 +1,116 @@
+import SwiftUI
+import UIKit
+
+struct SettingsView: View {
+    @EnvironmentObject private var favorites: FavoritesStore
+    @AppStorage("appearance") private var appearance = 0
+    @State private var confirmsClear = false
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 16) {
+                    Image(systemName: "mountain.2.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(QibiTheme.accent)
+                        .frame(width: 68, height: 68)
+                        .background(QibiTheme.mint.opacity(0.35), in: RoundedRectangle(cornerRadius: 20))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("栖壁").font(.title2.bold())
+                        Text("纯粹的壁纸，简单的日常。")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text("独立版 · \(version)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+            Section("外观") {
+                Picker("界面主题", selection: $appearance) {
+                    Text("跟随系统").tag(0)
+                    Text("浅色").tag(1)
+                    Text("深色").tag(2)
+                }
+            }
+            Section {
+                LabeledContent("本机收藏", value: "\(favorites.wallpapers.count) 张")
+                Button("清空本机收藏", role: .destructive) { confirmsClear = true }
+                    .disabled(favorites.wallpapers.isEmpty)
+            } header: {
+                Text("本地数据")
+            } footer: {
+                Text("收藏不是图片备份，也不会与原应用或 Wallhaven 账号同步。卸载应用会移除本机收藏。保存到相册的图片不受影响。")
+            }
+            Section("帮助") {
+                NavigationLink {
+                    HelpView()
+                } label: {
+                    Label("使用与隐私", systemImage: "questionmark.circle")
+                }
+                Link(destination: URL(string: UIApplication.openSettingsURLString)!) {
+                    Label("管理照片与网络权限", systemImage: "gear")
+                }
+                Link(destination: URL(string: "https://wallhaven.cc")!) {
+                    Label("访问 Wallhaven 原站", systemImage: "globe")
+                }
+                Link(destination: URL(string: "https://github.com/Louisvuittonty/qibi-wallpapers")!) {
+                    Label("查看项目源码", systemImage: "curlybraces")
+                }
+            }
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("无内购 · 无广告 · 无账号")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(QibiTheme.accent)
+                    Text("栖壁是独立编写的非官方客户端，与原 Wallhaven iOS 应用及其购买权益无关。壁纸数据来自 Wallhaven 公开接口，图片权利归原作者所有。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .navigationTitle("设置")
+        .confirmationDialog("清空全部本机收藏？", isPresented: $confirmsClear, titleVisibility: .visible) {
+            Button("清空收藏", role: .destructive) { favorites.removeAll() }
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("此操作无法撤销，不会删除已经保存到相册的图片。")
+        }
+    }
+}
+
+private struct HelpView: View {
+    var body: some View {
+        List {
+            Section("如何搜索") {
+                Text("原站主要使用英文标签。可以直接搜索 nature、minimalism、city 等词，或点击发现页的中文快捷主题。搜索框也支持原站的查询语法，例如 +nature -people。")
+                Text("热门显示近一个月排行榜。随机列表翻页会保持同一个随机种子，点“换一批”或下拉刷新会开启新一轮。")
+            }
+            Section("如何下载和设为壁纸") {
+                Text("打开壁纸后点“保存原图”，首次使用时允许添加照片。只申请向相册添加图片的权限，不读取你的照片库。单张原图限制为 50 MiB，以避免异常下载。")
+                Text("保存后在系统“照片”中打开图片，通过分享菜单选择“用作墙纸”。应用不会自动修改系统壁纸。")
+                Text("预览图会按屏幕缩小以节省内存；保存到相册的是原站提供的原图。")
+            }
+            Section("网络与访问限制") {
+                Text("本应用仅请求原站标记为 SFW 的公开内容，不绕过账号、内容过滤或访问限制。网络、原站维护或限流可能影响加载。官方 API 当前限制为每分钟 45 次请求；收到限流提示后请稍后再试。")
+                Text("收藏记录在本机，即使断网也能查看列表，但图片并不保证离线可用。")
+            }
+            Section("数据与隐私") {
+                Text("本应用没有内购、广告或统计 SDK，不向开发者服务器上传个人信息。搜索词和图片请求会直接发送至 Wallhaven 及其图片域名，对方仍会接收连接所需的 IP 等信息，并按其隐私政策处理。")
+                Text("主题偏好与收藏保存在设备的应用目录。使用系统分享或打开原站后，对应服务会按其自身政策处理数据。")
+                Link("Wallhaven 隐私政策", destination: URL(string: "https://wallhaven.cc/privacy-policy")!)
+            }
+            Section("版权与独立性") {
+                Text("代码与界面为独立实现，未复用上传 IPA 的可执行代码、图标或其他素材。栖壁不是 Wallhaven 官方应用，也不会读取、解锁或迁移原应用的付费权益。")
+                Text("图片版权及其他权利归各自权利人。公开可浏览或可下载并不代表可自由商用；使用或转载前请确认授权，必要时在原站查看来源。")
+                Link("Wallhaven 使用条款", destination: URL(string: "https://wallhaven.cc/terms")!)
+            }
+        }
+        .navigationTitle("使用与隐私")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
