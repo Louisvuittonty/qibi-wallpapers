@@ -67,7 +67,8 @@ def audit(root):
         assert sdk_number('targetSdkVersion') == 35
         for field in ['allowBackup', 'usesCleartextTraffic']:
             matching = next(line for line in manifest.splitlines() if 'android:' + field + '(' in line)
-            assert matching.strip().endswith('0x0'), matching
+            value = matching.strip()
+            assert value.endswith('0x0') or value.endswith('=false'), matching
         result = run(apksigner, 'verify', '--verbose', '--print-certs', original, success=False)
         if signed:
             assert result.returncode == 0, result.stderr
