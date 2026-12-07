@@ -73,7 +73,8 @@ def audit(root):
         if signed:
             verification_output = result.stdout + result.stderr
             assert result.returncode == 0, verification_output
-            fingerprint = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-f]+)', verification_output)
+            assert 'Verified using v2 scheme (APK Signature Scheme v2): true' in verification_output, verification_output
+            fingerprint = re.search(r'V2 Signer: public key SHA-256 digest: ([0-9a-f]+)', verification_output)
             assert fingerprint, verification_output
         else:
             assert result.returncode != 0
@@ -85,7 +86,7 @@ def audit(root):
         rows.append({'file': name, 'bytes': target.stat().st_size, 'sha256': digest,
                      'package': package, 'min_sdk': 26, 'target_sdk': 35, 'signed': signed,
                      'signing': 'debug-only, not production' if signed else 'none',
-                     'debug_certificate_sha256': fingerprint.group(1) if signed else None,
+                     'debug_signer_public_key_sha256': fingerprint.group(1) if signed else None,
                      'permissions': sorted(permissions)})
     tests = []
     for f in sorted((root / 'app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')):
