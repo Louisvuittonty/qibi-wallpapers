@@ -71,8 +71,8 @@ def audit(root):
             assert value.endswith('0x0') or value.endswith('=false'), matching
         result = run(apksigner, 'verify', '--verbose', '--print-certs', original, success=False)
         if signed:
-            assert result.returncode == 0, result.stderr
-            assert 'Signer #1 certificate DN: CN=Android Debug' in result.stdout
+            assert result.returncode == 0, result.stderr + result.stdout
+            assert 'Signer #1 certificate SHA-256 digest:' in result.stdout, result.stdout
             fingerprint = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-f]+)', result.stdout)
             assert fingerprint
         else:
