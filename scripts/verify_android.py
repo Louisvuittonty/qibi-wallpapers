@@ -46,7 +46,9 @@ def audit(root):
         info = run(aapt, 'dump', 'badging', original).stdout
         assert f"package: name='{package}'" in info
         assert "versionCode='1'" in info
-        assert "sdkVersion:'26'" in info and "targetSdkVersion:'35'" in info
+        sdk_metadata = [line for line in info.splitlines() if 'sdkVersion' in line or 'targetSdkVersion' in line]
+        assert "sdkVersion:'26'" in info and "targetSdkVersion:'35'" in info, \
+            f"Unexpected min/target SDK badging: {sdk_metadata!r}"
         assert "application-label:'栖壁'" in info
         permissions = set(re.findall(r"uses-permission: name='([^']+)'", info))
         forbidden = {'android.permission.READ_EXTERNAL_STORAGE', 'android.permission.WRITE_EXTERNAL_STORAGE',
