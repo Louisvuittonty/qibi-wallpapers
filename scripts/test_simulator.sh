@@ -20,7 +20,7 @@ xcodebuild -version | tee "$LOG/xcode-test-version.log"
 xcrun simctl list devices available --json > "$LOG/simulator-devices.json"
 xcrun simctl list runtimes --json > "$LOG/simulator-runtimes.json"
 UDID="$(python3 - "$LOG" <<'PY'
-import json, os, sys
+import json, os, re, sys
 from pathlib import Path
 log = Path(sys.argv[1])
 runtimes = json.loads((log / 'simulator-runtimes.json').read_text())['runtimes']
@@ -44,7 +44,17 @@ if requested:
 if not candidates:
     raise SystemExit('No available iPhone simulator on iOS 26.x. Install an iOS runtime in Xcode Settings > Components. '
                      'SIMULATOR_UDID, if set, must identify an available iPhone.')
-chosen = max(candidates, key=lambda d: (d['version'], d['state'] == 'Booted', d['name'], d['udid']))
+# Prefer a recent full-screen phone, rather than lexicographically choosing SE.
+# Explicit SIMULATOR_UDID still wins and remains useful for legacy-size checks.
+def model_preference(device):
+    match = re.fullmatch(r'iPhone\s+(\d+)(.*)', device['name'])
+    if match is None:
+        return (0, 0, 0)
+    generation, suffix = int(match.group(1)), match.group(2).strip()
+    rank = {'Pro': 5, '': 4, 'Pro Max': 3, 'Plus': 2}.get(suffix, 1)
+    return (1, generation, rank)
+chosen = max(candidates, key=lambda d: (d['version'], model_preference(d),
+                                       d['state'] == 'Booted', d['name'], d['udid']))
 (log / 'simulator-selection.json').write_text(json.dumps(chosen, indent=2) + '\n')
 print(chosen['udid'])
 PY

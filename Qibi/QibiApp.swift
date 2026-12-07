@@ -39,25 +39,29 @@ private struct RootView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             NavigationStack {
-                HomeView().overlay(alignment: .bottom) { floatingDock }
+                HomeView().toolbar(.hidden, for: .tabBar)
+                    .overlay(alignment: .bottom) { floatingDock }
             }
             .id(access.revision)
             .tabItem { Label("首页", systemImage: "house.fill") }
             .tag(0)
             NavigationStack {
-                ThemedDiscoverView().overlay(alignment: .bottom) { floatingDock }
+                ThemedDiscoverView().toolbar(.hidden, for: .tabBar)
+                    .overlay(alignment: .bottom) { floatingDock }
             }
             .id(access.revision)
             .tabItem { Label("发现", systemImage: "sparkles") }
             .tag(1)
             NavigationStack {
-                FavoritesView().overlay(alignment: .bottom) { floatingDock }
+                FavoritesView().toolbar(.hidden, for: .tabBar)
+                    .overlay(alignment: .bottom) { floatingDock }
             }
             .id(access.revision)
             .tabItem { Label("收藏", systemImage: "heart.fill") }
             .tag(2)
             NavigationStack {
-                SettingsView().overlay(alignment: .bottom) { floatingDock }
+                SettingsView().toolbar(.hidden, for: .tabBar)
+                    .overlay(alignment: .bottom) { floatingDock }
             }
             .tabItem { Label("设置", systemImage: "gearshape.fill") }
             .tag(3)
