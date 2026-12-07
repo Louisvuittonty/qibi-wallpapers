@@ -45,6 +45,7 @@ struct FloatingNavigationBar: View {
             searchButton
         }
         .fixedSize(horizontal: false, vertical: true)
+        .onAppear { indicatedSelection = selection }
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
         .onChange(of: selection) { _, value in
             request += 1
