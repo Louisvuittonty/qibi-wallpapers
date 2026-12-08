@@ -2,6 +2,7 @@
 """Export named XCTest screenshots; optionally capture existing DEBUG previews on the owned simulator."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -63,8 +64,13 @@ def capture_static(out):
         raise SystemExit('Actual iOS Simulator on macOS is required for static previews.')
     selection = json.loads((LOG / 'simulator-selection.json').read_text())
     udid = selection['udid']
-    if not selection['name'].startswith('Qibi XCTest ') or udid == selection.get('templateUDID'):
-        raise SystemExit('Static previews require the fresh simulator owned by test_simulator.sh.')
+    hosted = (selection.get('origin') == 'github-hosted' and
+              os.environ.get('GITHUB_ACTIONS') == 'true' and
+              os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted')
+    created = (selection.get('origin') == 'created-by-test-script' and
+               udid != selection.get('templateUDID'))
+    if not (hosted or created):
+        raise SystemExit('Static previews require a disposable GitHub simulator or the one created by test_simulator.sh.')
 
     def sim(*args):
         subprocess.run(['xcrun', 'simctl', *map(str, args)], check=True, timeout=16)

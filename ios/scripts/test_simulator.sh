@@ -160,6 +160,7 @@ def verify_tests(group, methods, result):
 status = 0
 results = {}
 udid = None
+owned_simulator = False
 signing = ('CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'CODE_SIGN_IDENTITY=', 'DEVELOPMENT_TEAM=')
 common = ('-destination-timeout', '30', '-parallel-testing-enabled', 'NO',
           '-maximum-concurrent-test-simulator-destinations', '1')
@@ -184,15 +185,24 @@ try:
     run(20, 'generate-project-test.log', sys.executable, 'scripts/generate_project.py')
     run(15, 'xcode-test-version.log', 'xcodebuild', '-version')
     model = choose_model()
-    name = f'Qibi XCTest {uuid.uuid4().hex[:8]}'
-    sim(25, 'simulator-create.log', 'create', name, model['deviceTypeIdentifier'], model['runtime'])
-    created = [line for line in (logs / 'simulator-create.log').read_text().splitlines()
-               if re.fullmatch(r'[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}', line)]
-    if len(created) != 1:
-        raise SystemExit('simctl create did not return one simulator UDID; inspect simulator-create.log')
-    udid = str(uuid.UUID(created[0])).upper()
+    # GitHub's fresh, disposable worker already has migrated simulator devices.
+    # Never reuse or erase somebody's device on a local or self-hosted Mac.
+    hosted = (os.environ.get('GITHUB_ACTIONS') == 'true' and
+              os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted')
+    if hosted:
+        udid = model['udid']
+    else:
+        name = f'Qibi XCTest {uuid.uuid4().hex[:8]}'
+        sim(25, 'simulator-create.log', 'create', name, model['deviceTypeIdentifier'], model['runtime'])
+        created = [line for line in (logs / 'simulator-create.log').read_text().splitlines()
+                   if re.fullmatch(r'[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}', line)]
+        if len(created) != 1:
+            raise SystemExit('simctl create did not return one simulator UDID; inspect simulator-create.log')
+        udid = str(uuid.UUID(created[0])).upper()
+        owned_simulator = True
     (logs / 'simulator-selection.json').write_text(json.dumps({
-        **model, 'udid': udid, 'name': name, 'templateUDID': model['udid'], 'state': 'Shutdown',
+        **model, 'udid': udid, 'templateUDID': model['udid'],
+        'origin': 'github-hosted' if hosted else 'created-by-test-script',
     }, indent=2) + '\n')
     where = ('-destination', f'platform=iOS Simulator,id={udid}', *common)
     for path in (derived / 'Build' / 'Products').glob('Qibi*.xctestrun'):
@@ -204,7 +214,7 @@ try:
     runs = list((derived / 'Build' / 'Products').glob('Qibi*.xctestrun'))
     if len(runs) != 1:
         raise SystemExit(f'Expected exactly one Qibi .xctestrun, found {len(runs)}')
-    sim(125, 'simulator-boot.log', 'bootstatus', udid, '-b')
+    sim(360, 'simulator-boot.log', 'bootstatus', udid, '-b')
 
     for index, group in enumerate(queue):
         seconds, allowance, methods = GROUPS[group]
@@ -243,7 +253,7 @@ try:
         status = run(250, 'capture-previews.log', sys.executable, 'scripts/capture_previews.py',
                      '--with-static', check=False)
 finally:
-    if udid:
+    if udid and owned_simulator:
         sim(16, 'simulator-shutdown.log', 'shutdown', udid, check=False)
         deleted = sim(20, 'simulator-delete.log', 'delete', udid, check=False)
         status = status or deleted
