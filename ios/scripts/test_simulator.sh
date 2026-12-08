@@ -109,8 +109,10 @@ def load(name):
 
 
 def choose_model():
-    sim(15, 'simulator-devices.json', 'list', 'devices', 'available', '--json')
-    sim(15, 'simulator-runtimes.json', 'list', 'runtimes', '--json')
+    # The first simctl contact can cold-start CoreSimulatorService on a runner.
+    # Keep it bounded without confusing a slow launch with absence of devices.
+    sim(120, 'simulator-devices.json', 'list', 'devices', 'available', '--json')
+    sim(90, 'simulator-runtimes.json', 'list', 'runtimes', '--json')
     runtimes = {item['identifier']: tuple(map(int, item['version'].split('.')))
                 for item in load('simulator-runtimes.json')['runtimes']
                 if item.get('isAvailable') and '.iOS-' in item['identifier']}

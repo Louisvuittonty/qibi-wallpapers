@@ -39,9 +39,11 @@ jobs:
         timeout-minutes: 52
         run: bash scripts/test_simulator.sh all --previews
       - name: Build and validate unsigned device IPA
+        if: github.ref != 'refs/heads/ios/reference-alignment-preview'
         timeout-minutes: 12
         run: bash scripts/build_unsigned.sh
       - name: Upload unsigned IPA and SHA-256
+        if: github.ref != 'refs/heads/ios/reference-alignment-preview'
         timeout-minutes: 3
         uses: actions/upload-artifact@v4
         with:
@@ -62,3 +64,36 @@ jobs:
             ios/build/TestResults-*.xcresult/**
           if-no-files-found: warn
           retention-days: 7
+
+  package-reference-candidate:
+    # Simulator failures must not hide device-compiler errors on the preview branch.
+    # This diagnostic artifact isn't a release and doesn't certify UI test results.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ios/reference-alignment-preview'
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select Xcode 26.2 for native Liquid Glass
+        run: |
+          test -d /Applications/Xcode_26.2.app
+          sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build and validate unsigned reference candidate
+        timeout-minutes: 14
+        run: bash scripts/build_unsigned.sh
+      - name: Upload diagnostic reference candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qibi-1.3.4-reference-candidate
+          path: |
+            ios/dist/Qibi_1.3.4_unsigned.ipa
+            ios/dist/Qibi_1.3.4_unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
