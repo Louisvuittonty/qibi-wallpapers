@@ -23,7 +23,9 @@ struct WallpaperCollectionView: View {
         self.title = title
         self.query = query
         self.style = style
-        _selection = State(initialValue: filters)
+        var initialFilters = filters
+        initialFilters.purity = initialFilters.purity.singleChoice
+        _selection = State(initialValue: initialFilters)
     }
 
     private var effectiveFilters: SearchFilters {

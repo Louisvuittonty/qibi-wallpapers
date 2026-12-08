@@ -288,8 +288,8 @@ struct FiltersView: View {
 
     private var purityFooter: String {
         access.snapshot.canAccessSensitive
-            ? "内容分级由 Wallhaven 提供。保留所有分级组合偏好；应用后记住选择，不使用账号默认分级。"
-            : "敏感内容须验证自己的密钥并主动确认授权。进入设置或验证密钥不会自动开启授权；授权不可用时始终仅展示 SFW。"
+            ? "内容分级每次只能选择安全、敏感或成人其中一项；由 Wallhaven 提供，应用后记住选择。"
+            : "内容分级每次只能选择安全、敏感或成人其中一项。敏感内容须验证自己的密钥并主动确认授权；授权不可用时始终仅展示 SFW。"
     }
 }
 

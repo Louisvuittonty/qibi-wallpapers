@@ -233,7 +233,6 @@ private struct WallpaperCard: View {
                 }
             }
             .contentShape(shape)
-            .privacySensitive(!wallpaper.isSFW)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(categoryTitle)壁纸，\(wallpaper.resolution)\(purityDescription)\(isFavorite ? "，已收藏" : "")")
             .accessibilityHint("轻点查看大图和下载，长按收藏或分享")

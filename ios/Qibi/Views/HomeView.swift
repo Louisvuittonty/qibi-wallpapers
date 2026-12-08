@@ -15,6 +15,7 @@ struct HomeView: View {
     @AppStorage("discover.purity") private var purityRaw = PurityFilter.sfw.rawValue
     @AppStorage("home.topRange") private var range: TopRange = .oneWeek
     @AppStorage("home.showsPurity") private var showsPurity = true
+    @State private var didMigratePurity = false
     @State private var activeRequestID: String?
     @State private var imageRetryEpoch = 0
     @State private var showsFilters = false
@@ -25,7 +26,7 @@ struct HomeView: View {
         SearchFilters(category: WallpaperCategory(rawValue: categoryRaw) ?? .all,
                       minimum: MinimumResolution(rawValue: minimumRaw) ?? .any,
                       ratio: AspectRatioFilter(rawValue: ratioRaw) ?? .any,
-                      purity: PurityFilter(rawValue: purityRaw) ?? .sfw,
+                      purity: (PurityFilter(rawValue: purityRaw) ?? .sfw).singleChoice,
                       topRange: range, order: .descending)
     }
     private var filters: SearchFilters {
@@ -88,6 +89,14 @@ struct HomeView: View {
         .environment(\.qibiImageRetryEpoch, imageRetryEpoch)
         .task(id: requestID) { await refresh() }
         .onAppear {
+            if !didMigratePurity {
+                didMigratePurity = true
+                let storedPurity = PurityFilter(rawValue: purityRaw) ?? .sfw
+                if storedPurity.singleChoice.rawValue != purityRaw {
+                    // Migrate legacy multi-tier selections to the safest single option.
+                    purityRaw = storedPurity.singleChoice.rawValue
+                }
+            }
             #if DEBUG
             let args = ProcessInfo.processInfo.arguments
             if args.contains("--qibi-preview-home") { kind = .random; showsPurity = true }

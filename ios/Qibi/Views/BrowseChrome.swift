@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// Floating browse chrome keeps the native glass on the actual controls, not
-/// on a continuous opaque toolbar. A soft upper edge protects the system text.
+/// A barely visible dark fade helps the status text. It is not a blurred toolbar
+/// or a card: wall art remains sharp and continuous behind both control rows.
 struct BrowseHeaderBackdrop: View {
     var body: some View {
         Rectangle()
-            .fill(.ultraThinMaterial)
+            .fill(Color.black.opacity(0.20))
             .mask {
                 LinearGradient(stops: [.init(color: .black, location: 0),
-                                       .init(color: .black.opacity(0.78), location: 0.55),
+                                       .init(color: .black.opacity(0.60), location: 0.42),
+                                       .init(color: .black.opacity(0.18), location: 0.74),
                                        .init(color: .clear, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
@@ -59,9 +60,9 @@ struct BrowsePurityRail: View {
         GeometryReader { viewport in
             ScrollView(.horizontal) {
                 HStack(spacing: 9) {
-                    purityButton(.sfw, title: "安全", sample: "sfw")
-                    purityButton(.sketchyOnly, title: "敏感", sample: "sketchy")
-                    purityButton(.nsfw, title: "成人", sample: "nsfw")
+                    purityButton(.sfw, title: "安全")
+                    purityButton(.sketchyOnly, title: "敏感")
+                    purityButton(.nsfw, title: "成人")
                     Button(action: filter) {
                         Image(systemName: "line.3.horizontal.decrease")
                             .font(.system(size: 17, weight: .medium))
@@ -84,8 +85,8 @@ struct BrowsePurityRail: View {
         .frame(height: height)
     }
 
-    private func purityButton(_ value: PurityFilter, title: String, sample: String) -> some View {
-        let selected = effective.includes(sample)
+    private func purityButton(_ value: PurityFilter, title: String) -> some View {
+        let selected = effective.singleChoice == value
         let locked = value.requiresSensitiveAccess && !canAccessSensitive
         return Button { select(value) } label: {
             HStack(spacing: 3) {

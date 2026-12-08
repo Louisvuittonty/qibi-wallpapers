@@ -118,6 +118,18 @@ enum AspectRatioFilter: String, CaseIterable, Identifiable, Sendable {
 
 enum PurityFilter: String, CaseIterable, Identifiable, Sendable {
     case sfw, sketchyOnly, sfwAndSketchy, nsfw, all
+
+    /// Only these three one-hot values are offered to the user as choices.
+    static let singleChoiceCases: [PurityFilter] = [.sfw, .sketchyOnly, .nsfw]
+
+    /// Upgrade legacy combined values to the least revealing choice. This keeps
+    /// old preferences safe and guarantees that a single chip remains selected.
+    var singleChoice: PurityFilter {
+        switch self {
+        case .sfw, .sketchyOnly, .nsfw: return self
+        case .sfwAndSketchy, .all: return .sfw
+        }
+    }
     var id: String { rawValue }
     var title: String {
         switch self {

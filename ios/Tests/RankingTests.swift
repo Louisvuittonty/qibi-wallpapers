@@ -249,6 +249,21 @@ final class RankingTests: XCTestCase {
         XCTAssertFalse(PurityFilter.sfwAndSketchy.includes("nsfw"))
     }
 
+    func testPurityPickerUsesOneExclusiveChoiceAndMigratesLegacyCombosSafely() {
+        XCTAssertEqual(PurityFilter.singleChoiceCases, [.sfw, .sketchyOnly, .nsfw])
+        XCTAssertEqual(PurityFilter.singleChoiceCases.map(\.apiValue), ["100", "010", "001"])
+        XCTAssertEqual(PurityFilter.singleChoiceCases.count, 3)
+        for choice in PurityFilter.singleChoiceCases {
+            XCTAssertEqual(choice.singleChoice, choice)
+            XCTAssertEqual(PurityFilter.singleChoiceCases.filter { $0 == choice }.count, 1)
+        }
+        // Old SFW+Sketchy and all-three preferences must not restore a multi-select UI.
+        XCTAssertEqual(PurityFilter.sfwAndSketchy.singleChoice, .sfw)
+        XCTAssertEqual(PurityFilter.all.singleChoice, .sfw)
+        XCTAssertEqual(PurityFilter(rawValue: PurityFilter.sfwAndSketchy.rawValue)?.singleChoice, .sfw)
+        XCTAssertEqual(PurityFilter(rawValue: PurityFilter.all.rawValue)?.singleChoice, .sfw)
+    }
+
     func testSensitiveFeedsRequireKeyAndConsentBeforeAnyNetworkRequest() async {
         let count = RankingBox(0)
         let harness = RankingHTTPHarness { _ in

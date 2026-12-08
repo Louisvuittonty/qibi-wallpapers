@@ -8,7 +8,6 @@ struct WallpaperDetailView: View {
     @ObservedObject private var blocked = BlockedWallpaperStore.shared
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @StateObject private var photoSaver = PhotoSaver()
@@ -82,7 +81,7 @@ struct WallpaperDetailView: View {
     private var canDisplay: Bool {
         let policy = access.snapshot
         return !locallyBlocked && blockedRevision != access.revision && policy.canView(wallpaper) && policy.canView(current)
-            && (!isSensitive || (detailedWallpaper != nil && scenePhase == .active))
+            && (!isSensitive || detailedWallpaper != nil)
     }
 
     var body: some View {
@@ -93,7 +92,6 @@ struct WallpaperDetailView: View {
                 background.ignoresSafeArea()
                 if canDisplay {
                     gallery(layout)
-                        .privacySensitive(isSensitive)
                     if scrollOffset < 108 {
                         photoControls
                             .padding(.horizontal, WallpaperPreviewChrome.inset)

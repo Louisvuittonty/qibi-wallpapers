@@ -79,7 +79,6 @@ private struct RootView: View {
                 searchPath.removeAll()
                 nativeSearchPresented = false
             }
-            .overlay { privacyCover }
             .task { await access.restoreSavedAccessIfNeeded() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await access.restoreSavedAccessIfNeeded() } }
@@ -230,16 +229,6 @@ private struct RootView: View {
             .padding(.bottom, 6)
             .frame(maxWidth: 660)
             .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder private var privacyCover: some View {
-        if access.sensitiveEnabled && scenePhase != .active {
-            ZStack {
-                QibiTheme.canvas.ignoresSafeArea()
-                Label("栖壁", systemImage: "lock.shield").font(.title2)
-            }
-            .accessibilityLabel("内容已隐藏")
-        }
     }
 
     private func showStorageError(_ message: String?) {

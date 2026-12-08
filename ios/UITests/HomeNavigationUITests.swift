@@ -125,12 +125,21 @@ final class HomeNavigationUITests: XCTestCase {
         try expandPurity(in: app)
         let rail = app.scrollViews["home.purityMenu"].firstMatch
         try ready(rail, "purity rail")
+        let safe = app.buttons["home.purity.sfw"].firstMatch
         let sketchy = app.buttons["home.purity.sketchyOnly"].firstMatch
         let nsfw = app.buttons["home.purity.nsfw"].firstMatch
+        try ready(safe, "safe purity option")
+        try ready(sketchy, "sensitive purity option")
         try reveal(nsfw, on: rail)
+        try ready(nsfw, "adult purity option")
+        try selected(safe, "exactly one initial purity selected")
+        XCTAssertFalse(sketchy.isSelected)
         XCTAssertFalse(nsfw.isSelected)
-        try reveal(sketchy, on: rail, towardTrailing: false)
-        sketchy.tap()
+        safe.tap()
+        try selected(safe, "single safe option")
+        XCTAssertFalse(sketchy.isSelected)
+        XCTAssertFalse(nsfw.isSelected)
+        try tap(sketchy, "request locked sensitive content")
         let input = app.secureTextFields["apiKey.input"].firstMatch
         let validate = app.buttons["apiKey.validate"].firstMatch
         try visible(input, "credential entry for locked content")
@@ -140,6 +149,7 @@ final class HomeNavigationUITests: XCTestCase {
         try expect("Authorization sheet closes") { !input.exists }
         try selected(app.buttons["home.purity.sfw"].firstMatch, "SFW remains selected")
         XCTAssertFalse(sketchy.isSelected)
+        XCTAssertFalse(nsfw.isSelected)
     }
 
     func testNativeSearchResultsAndRemovableHistory() throws {
