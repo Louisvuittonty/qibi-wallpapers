@@ -86,11 +86,18 @@ final class HomeNavigationUITests: XCTestCase {
         try visible(content, "filter content scroll view")
         let snapshot = try content.snapshot()
         let nodes = flatten(snapshot)
+        attach("home-filters-minimal", in: app)
+        attachJSON("filters-ax-contract", ["nodes": nodes.map { node in
+            ["type": node.elementType.rawValue, "label": node.label,
+             "identifier": node.identifier, "frame": rect(node.frame)] as [String: Any]
+        }])
         let texts = Set(nodes.filter { $0.elementType == .staticText }.map(\.label).filter { !$0.isEmpty })
         XCTAssertTrue(texts.isSubset(of: Set(["方向", "类型", "全部", "横向", "纵向", "综合", "动漫", "人物"])),
                       "Filter content must contain only direction/category labels, not grading, advanced controls, reset or explanation: \(texts)")
-        let switchNodes = nodes.filter { $0.elementType == .switch }
-        XCTAssertEqual(switchNodes.count, 3, "Exactly three category switches")
+        // SwiftUI's Toggle can contain a second native Switch AX node. Count
+        // outer semantic controls, not their implementation descendants.
+        let switchNodes = categoryControls(in: snapshot)
+        XCTAssertEqual(switchNodes.count, 3, "Exactly three independent category switches")
         XCTAssertEqual(Set(switchNodes.map(\.label)), Set(["综合", "动漫", "人物"]))
         XCTAssertEqual(Set(switchNodes.map(\.identifier)),
                        Set(["filters.category.general", "filters.category.anime", "filters.category.people"]))
@@ -100,7 +107,6 @@ final class HomeNavigationUITests: XCTestCase {
                       "No legacy filter control is permitted, including collapsed advanced controls")
         XCTAssertTrue(nodes.filter { $0.elementType == .button }.allSatisfy { directions.contains($0.label) },
                       "No reset, content-settings or advanced button in the content area")
-        attach("home-filters-minimal", in: app)
         try assertSwitches(switches, [true, true, true])
         try selected(options[0], "initial all directions")
         switches[0].tap()
@@ -379,6 +385,11 @@ final class HomeNavigationUITests: XCTestCase {
 
     private func flatten(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
         [node] + node.children.flatMap { flatten($0) }
+    }
+
+    private func categoryControls(in node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        if node.elementType == .switch { return [node] }
+        return node.children.flatMap { categoryControls(in: $0) }
     }
 
     private func assertSwitches(_ controls: [XCUIElement], _ expected: [Bool]) throws {

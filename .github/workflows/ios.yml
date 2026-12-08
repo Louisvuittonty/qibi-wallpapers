@@ -7,12 +7,18 @@ on:
   pull_request:
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
+    inputs:
+      focus:
+        description: Validation scope (focused runs do not rebuild or certify the device IPA)
+        type: choice
+        default: full
+        options: [full, filters]
 
 permissions:
   contents: read
 
 concurrency:
-  group: qibi-${{ github.workflow }}-${{ github.ref }}
+  group: qibi-${{ github.workflow }}-${{ github.ref }}-${{ inputs.focus || 'full' }}
   # A newer manual preview must not cancel unrelated evidence already in flight.
   cancel-in-progress: false
 
@@ -23,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 3
-      matrix: ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-scroll","batches":"home-scroll","job_minutes":38,"test_minutes":30},{"label":"test-filters","batches":"filters","job_minutes":38,"test_minutes":30},{"label":"test-purity-home","batches":"purity-ui","job_minutes":38,"test_minutes":30},{"label":"test-purity-collection","batches":"collection-purity","job_minutes":38,"test_minutes":30},{"label":"test-regressions","batches":"home-controls search detail navigation settings","job_minutes":70,"test_minutes":62}]}' || '{"include":[{"label":"build","batches":"all","job_minutes":95,"test_minutes":75}]}') }}
+      matrix: ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && (inputs.focus == 'filters' && '{"include":[{"label":"test-filters","batches":"filters","job_minutes":38,"test_minutes":30}]}' || '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-scroll","batches":"home-scroll","job_minutes":38,"test_minutes":30},{"label":"test-filters","batches":"filters","job_minutes":38,"test_minutes":30},{"label":"test-purity-home","batches":"purity-ui","job_minutes":38,"test_minutes":30},{"label":"test-purity-collection","batches":"collection-purity","job_minutes":38,"test_minutes":30},{"label":"test-regressions","batches":"home-controls search detail navigation settings","job_minutes":70,"test_minutes":62}]}') || '{"include":[{"label":"build","batches":"all","job_minutes":95,"test_minutes":75}]}') }}
     # build11 on Intel spent ~6m before the first test and 149s in app launch.
     # Use Apple Silicon for ALL real UI jobs, not only the old interactions job.
     runs-on: macos-15
@@ -103,7 +109,7 @@ jobs:
   package-reference-candidate:
     # Simulator failures must not hide device-compiler errors on the preview branch.
     # This diagnostic artifact isn't a release and doesn't certify UI test results.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ios/reference-alignment-preview'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ios/reference-alignment-preview' && inputs.focus != 'filters'
     runs-on: macos-15
     timeout-minutes: 20
     defaults:
