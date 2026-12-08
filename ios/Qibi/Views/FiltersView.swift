@@ -8,6 +8,7 @@ struct FiltersView: View {
     @EnvironmentObject private var access: AccessStore
     @State private var draft: SearchFilters
     @State private var showsAdvanced: Bool
+    @State private var showsAccessSettings = false
     @ScaledMetric(relativeTo: .subheadline) private var directionMinWidth: CGFloat = 96
     @ScaledMetric(relativeTo: .subheadline) private var directionIconHeight: CGFloat = 46
     @ScaledMetric(relativeTo: .subheadline) private var directionLabelHeight: CGFloat = 24
@@ -32,37 +33,38 @@ struct FiltersView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                header
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
-                        orientationSection
-                        categorySection
-                        puritySection
-                        advancedSection
-                        resetSection
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
-                    .frame(maxWidth: 640)
-                    .frame(maxWidth: .infinity)
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    orientationSection
+                    categorySection
+                    puritySection
+                    advancedSection
+                    resetSection
                 }
-                .scrollIndicators(.hidden)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
-            .background {
-                if opaqueControls { QibiTheme.canvas }
-            }
-            .modifier(FilterNavigationBackground(opaque: opaqueControls))
-            .toolbar(.hidden, for: .navigationBar)
+            .scrollIndicators(.hidden)
         }
         .tint(.blue)
-        .presentationDetents([.height(560), .large])
-        .presentationCornerRadius(32)
-        .presentationBackground(opaqueControls
-            ? AnyShapeStyle(QibiTheme.canvas) : AnyShapeStyle(.ultraThinMaterial))
+        .sheet(isPresented: $showsAccessSettings) {
+            NavigationStack {
+                APIKeySettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { showsAccessSettings = false }
+                        }
+                    }
+            }
+        }
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .modifier(FilterPresentationAppearance(opaque: opaqueControls))
     }
 
     private var header: some View {
@@ -232,10 +234,7 @@ struct FiltersView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("filters.pendingPurity")
                 }
-                NavigationLink {
-                    APIKeySettingsView()
-                        .toolbar(.visible, for: .navigationBar)
-                } label: {
+                Button { showsAccessSettings = true } label: {
                     HStack(spacing: 8) {
                         Label("API Key 与内容设置", systemImage: "key")
                         Spacer(minLength: 4)
@@ -243,6 +242,7 @@ struct FiltersView: View {
                     }
                     .font(.subheadline)
                     .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityHint("保存并验证密钥后，仍需主动确认内容授权")
                 .accessibilityIdentifier("filters.apiKey")
@@ -349,16 +349,19 @@ struct FiltersView: View {
     }
 }
 
-/// Let the sheet's material sample the underlying wallpaper, not an opaque
-/// NavigationStack canvas. The placement is available from iOS 18 onward.
-private struct FilterNavigationBackground: ViewModifier {
+private struct FilterPresentationAppearance: ViewModifier {
     let opaque: Bool
 
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.containerBackground(opaque ? QibiTheme.canvas : Color.clear, for: .navigation)
+        if #available(iOS 26.0, *), !opaque {
+            // Leave the system half-sheet's Liquid Glass presentation intact.
+            // An explicit presentation material replaces that system surface.
+            content
         } else {
             content
+                .presentationCornerRadius(32)
+                .presentationBackground(opaque
+                    ? AnyShapeStyle(QibiTheme.canvas) : AnyShapeStyle(.ultraThinMaterial))
         }
     }
 }
