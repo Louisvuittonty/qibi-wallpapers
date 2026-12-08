@@ -10,14 +10,20 @@ struct FiltersView: View {
     @State private var draft: SearchFilters
     @State private var showsAdvanced: Bool
     @State private var showsAccessSettings = false
+    enum Entry: Equatable {
+        case home, collection
+    }
+
     private let apply: (SearchFilters) -> Void
+    private let entry: Entry
     private let categories: [WallpaperCategory] = [.general, .anime, .people]
 
-    init(filters: SearchFilters, apply: @escaping (SearchFilters) -> Void) {
+    init(filters: SearchFilters, entry: Entry = .collection, apply: @escaping (SearchFilters) -> Void) {
         _draft = State(initialValue: filters)
         _showsAdvanced = State(initialValue: filters.minimum != .any
                                || filters.ratio == .square || filters.ratio == .ultrawide)
         self.apply = apply
+        self.entry = entry
     }
 
     // Display the effective authorization without destroying the user's remembered intent.
@@ -41,7 +47,7 @@ struct FiltersView: View {
                     resetSection
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 8)
+                .padding(.top, entry == .home ? 20 : 8)
                 .padding(.bottom, 28)
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
@@ -60,7 +66,7 @@ struct FiltersView: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .presentationDragIndicator(entry == .home ? .hidden : .visible)
         .modifier(FilterPresentationAppearance(opaque: opaqueControls))
     }
 
@@ -100,9 +106,9 @@ struct FiltersView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
+        .padding(.horizontal, entry == .home ? 18 : 12)
+        .padding(.top, entry == .home ? 18 : 12)
+        .padding(.bottom, entry == .home ? 16 : 10)
     }
 
     private var orientationSection: some View {
@@ -136,8 +142,8 @@ struct FiltersView: View {
                     .toggleStyle(.switch)
                     .tint(.green)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                    .frame(minHeight: 52)
+                    .padding(.vertical, entry == .home ? 9 : 11)
+                    .frame(minHeight: entry == .home ? 50 : 52)
                     .accessibilityHint("可组合选择，至少保留一种类型")
                     .accessibilityIdentifier("filters.category.\(category.rawValue)")
                     if category != .people { Divider().padding(.horizontal, 16) }

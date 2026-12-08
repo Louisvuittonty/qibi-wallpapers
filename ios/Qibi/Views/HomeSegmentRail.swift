@@ -10,6 +10,9 @@ struct HomeSegmentRail: View {
     let railID: String
     let controlID: String
     let label: String
+    var minimumSegmentWidth: CGFloat = 44
+    var horizontalTitlePadding: CGFloat = 12
+    var minimumRailHeight: CGFloat = 44
     /// Return false when the app cannot accept a selection, e.g. a locked segment.
     let select: (Int) -> Bool
 
@@ -18,7 +21,7 @@ struct HomeSegmentRail: View {
     var body: some View {
         let font = UIFont.systemFont(ofSize: textSize, weight: .semibold)
         let minimumWidths = titles.map { title in
-            max(44, ceil((title as NSString).size(withAttributes: [.font: font]).width) + 12)
+            max(minimumSegmentWidth, ceil((title as NSString).size(withAttributes: [.font: font]).width) + horizontalTitlePadding)
         }
         GeometryReader { geometry in
             let requiredWidth = minimumWidths.reduce(0, +)
@@ -26,7 +29,7 @@ struct HomeSegmentRail: View {
             let widths = minimumWidths.map { $0 + spareWidth }
             track(widths: widths, width: max(requiredWidth, geometry.size.width), font: font)
         }
-        .frame(height: max(44, ceil(textSize * 1.45) + 14))
+        .frame(height: max(minimumRailHeight, ceil(textSize * 1.45) + 14))
     }
 
     private func track(widths: [CGFloat], width: CGFloat, font: UIFont) -> some View {

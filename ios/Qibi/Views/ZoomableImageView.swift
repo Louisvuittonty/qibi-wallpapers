@@ -7,6 +7,7 @@ struct ZoomableImageView: View {
     let url: URL
     let maxPixel: CGFloat
     @State private var image: UIImage?
+    @State private var framingRequest = 0
     @State private var errorMessage: String?
     @State private var isLoading = true
     @State private var retry = 0
@@ -20,49 +21,50 @@ struct ZoomableImageView: View {
     private var requestKey: String { "\(url.absoluteString)|\(maxPixel)|\(retry)" }
 
     var body: some View {
-        ZStack {
-            Color.black
-            if let image {
-                ZoomScrollContainer(image: image)
-                VStack {
-                    Spacer()
-                    Text("双指缩放 · 双击切换")
-                        .font(.caption)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .qibiGlass(cornerRadius: 22)
-                        .environment(\.colorScheme, .dark)
-                        .padding(12)
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            } else if isLoading {
-                VStack(spacing: 12) {
-                    ProgressView().tint(.white)
-                    Text("正在加载高清预览…").font(.callout)
-                }
-                .foregroundStyle(.white.opacity(0.8))
-            } else {
-                VStack(spacing: 14) {
-                    Image(systemName: "photo.badge.exclamationmark").font(.largeTitle)
-                        .accessibilityHidden(true)
-                    Text(errorMessage ?? "暂时无法加载图片。")
-                        .font(.callout)
-                        .multilineTextAlignment(.center)
-                    Button { retry += 1 } label: {
-                        Label("重新加载", systemImage: "arrow.clockwise")
-                            .padding(.vertical, 5)
+        Color.clear
+            .overlay {
+                if let image {
+                    // Only the canvas extends under the status area and home indicator.
+                    ZoomScrollContainer(image: image, framingRequest: framingRequest)
+                        .ignoresSafeArea(.container)
+                } else if isLoading {
+                    VStack(spacing: 12) {
+                        ProgressView().tint(.white)
+                        Text("正在加载高清预览…").font(.callout)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(Color(red: 0.38, green: 0.72, blue: 0.60))
+                    .foregroundStyle(.white.opacity(0.8))
+                } else {
+                    VStack(spacing: 14) {
+                        Image(systemName: "photo.badge.exclamationmark").font(.largeTitle)
+                            .accessibilityHidden(true)
+                        Text(errorMessage ?? "暂时无法加载图片。")
+                            .font(.callout)
+                            .multilineTextAlignment(.center)
+                        Button { retry += 1 } label: {
+                            Label("重新加载", systemImage: "arrow.clockwise")
+                                .padding(.vertical, 5)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(24)
                 }
-                .foregroundStyle(.white.opacity(0.85))
-                .padding(24)
             }
-        }
-        .clipped()
-        .task(id: requestKey) { await load() }
+            .overlay(alignment: .bottomLeading) {
+                if image != nil {
+                    Button { framingRequest &+= 1 } label: {
+                        WallpaperPreviewChrome.icon("arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(.plain)
+                    .wallpaperPreviewGlass(interactive: true)
+                    .accessibilityLabel("切换预览构图")
+                    .accessibilityHint("查看完整画面，或切换放大与还原")
+                    .accessibilityIdentifier("detail.zoom")
+                    .padding(.leading, WallpaperPreviewChrome.inset)
+                    .padding(.bottom, WallpaperPreviewChrome.inset)
+                }
+            }
+            .task(id: requestKey) { await load() }
     }
 
     private func load() async {
@@ -88,15 +90,17 @@ struct ZoomableImageView: View {
 @MainActor
 private struct ZoomScrollContainer: UIViewRepresentable {
     let image: UIImage
+    let framingRequest: Int
 
     func makeUIView(context: Context) -> WallpaperZoomScrollView {
-        let view = WallpaperZoomScrollView(frame: .zero)
+        let view = WallpaperZoomScrollView(frame: .zero, framingRequest: framingRequest)
         view.setImage(image)
         return view
     }
 
     func updateUIView(_ uiView: WallpaperZoomScrollView, context: Context) {
         uiView.setImage(image)
+        uiView.applyFramingRequest(framingRequest)
     }
 
     static func dismantleUIView(_ uiView: WallpaperZoomScrollView, coordinator: ()) {
@@ -109,11 +113,15 @@ private struct ZoomScrollContainer: UIViewRepresentable {
 private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate {
     private let imageView = UIImageView()
     private var lastLayoutSize = CGSize.zero
+    private var fillScale: CGFloat = 1
+    private var lastFramingRequest: Int
 
-    override init(frame: CGRect) {
+    init(frame: CGRect, framingRequest: Int) {
+        lastFramingRequest = framingRequest
         super.init(frame: frame)
         delegate = self
-        backgroundColor = .black
+        backgroundColor = .clear
+        clipsToBounds = true
         showsHorizontalScrollIndicator = false
         showsVerticalScrollIndicator = false
         bounces = false
@@ -125,10 +133,11 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
         imageView.isAccessibilityElement = true
         imageView.accessibilityLabel = "壁纸高清预览"
         imageView.accessibilityTraits = .image
-        imageView.accessibilityHint = "可通过辅助操作放大或还原图片。"
+        imageView.accessibilityHint = "可通过辅助操作放大、查看完整画面或切换构图。"
         imageView.accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: "放大预览", target: self, selector: #selector(qibiAccessibilityZoomIn)),
-            UIAccessibilityCustomAction(name: "还原预览", target: self, selector: #selector(qibiAccessibilityZoomOut))
+            UIAccessibilityCustomAction(name: "查看完整画面", target: self, selector: #selector(qibiAccessibilityZoomOut)),
+            UIAccessibilityCustomAction(name: "切换预览构图", target: self, selector: #selector(qibiAccessibilityToggleFraming))
         ]
         addSubview(imageView)
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
@@ -150,6 +159,12 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
         setNeedsLayout()
     }
 
+    func applyFramingRequest(_ request: Int) {
+        guard lastFramingRequest != request else { return }
+        lastFramingRequest = request
+        toggleFraming()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         guard let image = imageView.image,
@@ -157,12 +172,22 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
               bounds.width > 0, bounds.height > 0 else { return }
         if lastLayoutSize != bounds.size {
             lastLayoutSize = bounds.size
-            let fit = max(0.0001, min(bounds.width / image.size.width, bounds.height / image.size.height))
-            minimumZoomScale = fit
-            maximumZoomScale = fit * 6
-            setZoomScale(fit, animated: false)
+            let widthScale = bounds.width / image.size.width
+            let heightScale = bounds.height / image.size.height
+            let fitScale = max(0.0001, min(widthScale, heightScale))
+            fillScale = max(fitScale, widthScale, heightScale)
+            let limit = max(fitScale * 6, fillScale * 2.5)
+            maximumZoomScale = max(limit, minimumZoomScale)
+            minimumZoomScale = fitScale
+            maximumZoomScale = limit
+            setZoomScale(fillScale, animated: false)
             centerImage()
-            setContentOffset(CGPoint(x: -contentInset.left, y: -contentInset.top), animated: false)
+            // Middle of the image at its initial cover scale, not its upper-left crop.
+            setContentOffset(
+                CGPoint(x: (imageView.frame.width - bounds.width) / 2,
+                        y: (imageView.frame.height - bounds.height) / 2),
+                animated: false
+            )
         } else {
             centerImage()
         }
@@ -178,16 +203,50 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
     func scrollViewDidZoom(_ scrollView: UIScrollView) { centerImage() }
 
-    @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
-        if zoomScale > minimumZoomScale * 1.05 {
-            setZoomScale(minimumZoomScale, animated: !UIAccessibility.isReduceMotionEnabled)
+    private func zoom(around point: CGPoint, to scale: CGFloat) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
+        let imageBounds = imageView.bounds
+        let origin = CGPoint(
+            x: zoomOrigin(around: point.x, viewport: size.width, image: imageBounds.width),
+            y: zoomOrigin(around: point.y, viewport: size.height, image: imageBounds.height)
+        )
+        super.zoom(to: CGRect(origin: origin, size: size), animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    private func zoomOrigin(around point: CGFloat, viewport: CGFloat, image: CGFloat) -> CGFloat {
+        // Center letterboxed axes; keep a double tap near a cropped edge inside the image.
+        if viewport >= image { return (image - viewport) / 2 }
+        return min(max(0, point - viewport / 2), image - viewport)
+    }
+
+    private var imageCenter: CGPoint {
+        CGPoint(x: imageView.bounds.midX, y: imageView.bounds.midY)
+    }
+
+    private func toggleFraming() {
+        // Fit is still the pinch minimum even though opening the page defaults to cover.
+        let fit = minimumZoomScale
+        if fillScale <= fit * 1.01 {
+            toggleZoom(around: imageCenter)
         } else {
-            let scale = min(maximumZoomScale, minimumZoomScale * 2.5)
-            let point = gesture.location(in: imageView)
-            let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
-            zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
-                            width: size.width, height: size.height), animated: !UIAccessibility.isReduceMotionEnabled)
+            let target = zoomScale <= fit * 1.01 ? fillScale : fit
+            zoom(around: imageCenter, to: target)
         }
+    }
+
+    private func toggleZoom(around point: CGPoint) {
+        if zoomScale > fillScale * 1.05 {
+            zoom(around: imageCenter, to: fillScale)
+        } else if zoomScale < fillScale / 1.05 {
+            zoom(around: point, to: fillScale)
+        } else {
+            zoom(around: point, to: min(maximumZoomScale, fillScale * 2.5))
+        }
+    }
+
+    @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
+        toggleZoom(around: gesture.location(in: imageView))
     }
 
     @objc private func qibiAccessibilityZoomIn() -> Bool {
@@ -196,7 +255,12 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
     }
 
     @objc private func qibiAccessibilityZoomOut() -> Bool {
-        setZoomScale(minimumZoomScale, animated: !UIAccessibility.isReduceMotionEnabled)
+        zoom(around: imageCenter, to: minimumZoomScale)
+        return true
+    }
+
+    @objc private func qibiAccessibilityToggleFraming() -> Bool {
+        toggleFraming()
         return true
     }
 }

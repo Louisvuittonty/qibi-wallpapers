@@ -5,8 +5,11 @@ struct WallpaperDetailView: View {
     let wallpaper: Wallpaper
     @EnvironmentObject var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var photoSaver = PhotoSaver()
-    @State private var detailedWallpaper: Wallpaper?
+    @State private var verifiedDetail: (wallpaper: Wallpaper, revision: UUID)?
+    @State private var showsInformation = false
     @State private var detailLoading = false
     @State private var detailError: String?
     @State private var detailRetry = 0
@@ -18,10 +21,12 @@ struct WallpaperDetailView: View {
 
     init(wallpaper: Wallpaper) { self.wallpaper = wallpaper }
 
-    private var current: Wallpaper {
-        if let detailedWallpaper, detailedWallpaper.id == wallpaper.id { return detailedWallpaper }
-        return wallpaper
+    private var detailedWallpaper: Wallpaper? {
+        guard let verifiedDetail, verifiedDetail.revision == access.revision,
+              verifiedDetail.wallpaper.id == wallpaper.id else { return nil }
+        return verifiedDetail.wallpaper
     }
+    private var current: Wallpaper { detailedWallpaper ?? wallpaper }
     private var originalURL: URL? { Self.externalURL(current.url.absoluteString) }
     private var sourceURL: URL? { Self.externalURL(current.source) }
     // Sensitive previews need fresh authorization on the details endpoint before loading the image.
@@ -32,42 +37,43 @@ struct WallpaperDetailView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
+            background.ignoresSafeArea()
             if canDisplay {
-                preview
+                ZoomableImageView(url: current.path)
+                    .id(current.path)
             } else {
-                VStack(alignment: .leading, spacing: 16) {
-                    Label("敏感内容预览", systemImage: "lock.shield").font(.headline)
-                    Text(access.snapshot.canView(wallpaper)
-                         ? "原站确认访问授权后才会加载图片。"
-                         : "请先在设置中验证 API Key，并开启敏感内容。")
-                        .font(.subheadline)
-                    detailStatus
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                lockedPreview
             }
         }
-        .background(background.ignoresSafeArea())
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) {
+            header
+                .padding(.horizontal, WallpaperPreviewChrome.inset)
+                .padding(.top, 4)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if canDisplay {
+                actionBar
+                    .padding(.trailing, WallpaperPreviewChrome.inset)
+                    .padding(.bottom, WallpaperPreviewChrome.inset)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if canDisplay { actionFeedback }
+        }
         .foregroundStyle(.white)
         .tint(accent)
         .environment(\.colorScheme, .dark)
-        .navigationTitle("壁纸预览")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        // Let the iOS 26 navigation bar use its native Liquid Glass appearance.
-        .toolbarColorScheme(.dark, for: .navigationBar)
-        .safeAreaInset(edge: .bottom, spacing: 8) {
-            if canDisplay {
-                actionBar
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 8)
-            }
-        }
+        // The destination owns this preference. Popping restores the root tab chrome.
+        .toolbar(.hidden, for: .navigationBar, .tabBar)
+        .accessibilityAction(.escape) { dismiss() }
+        .sheet(isPresented: $showsInformation) { informationSheet }
         .task(id: "\(wallpaper.id)|\(detailRetry)|\(access.revision)") { await loadDetail() }
-        .onChange(of: access.revision) { _, _ in
+        .onChange(of: access.revision) { _, revision in
             saveTask?.cancel()
-            detailedWallpaper = nil
+            if verifiedDetail?.revision != revision { verifiedDetail = nil }
+            showsInformation = false
         }
         .onDisappear {
             // An already-started Photos transaction is allowed to finish.
@@ -75,32 +81,142 @@ struct WallpaperDetailView: View {
         }
     }
 
-    private var preview: some View {
-        GeometryReader { geometry in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    ZoomableImageView(url: current.path)
-                        .frame(height: min(max(geometry.size.height * 0.58, 300), 700))
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    overview
-                    detailStatus
-                    information
-                    if let tags = current.tags, !tags.isEmpty {
-                        tagsSection(tags)
-                    }
-                    sourceSection
-                    Text("预览已优化内存占用，保存时下载原图。图片版权归原作者所有；其他用途请先确认授权。")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.7))
-                        .fixedSize(horizontal: false, vertical: true)
+    private var lockedPreview: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("敏感内容预览", systemImage: "lock.shield").font(.headline)
+            Text(access.snapshot.canView(wallpaper)
+                 ? "原站确认访问授权后才会加载图片。"
+                 : "请先在设置中验证 API Key，并开启敏感内容。")
+                .font(.subheadline)
+            detailStatus
+        }
+        .padding(24)
+    }
+
+    private var header: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                backButton
+                if canDisplay { metadata.fixedSize(horizontal: true, vertical: false) }
+                Spacer(minLength: 0)
+                if canDisplay { headerActions }
+            }
+            // Keep the return and action targets intact at large type sizes or narrow widths.
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    backButton
+                    Spacer(minLength: 0)
+                    if canDisplay { headerActions }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .padding(.bottom, 24)
-                .frame(maxWidth: 1000)
-                .frame(maxWidth: .infinity)
+                if canDisplay { metadata }
             }
         }
+    }
+
+    private var backButton: some View {
+        Button { dismiss() } label: {
+            WallpaperPreviewChrome.icon("chevron.left")
+        }
+        .buttonStyle(.plain)
+        .wallpaperPreviewGlass(interactive: true)
+        .accessibilityLabel("返回")
+        .accessibilityIdentifier("detail.back")
+    }
+
+    private var metadata: some View {
+        VStack(spacing: 0) {
+            Text(resolution)
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+            Text(current.fileSize > 0 ? formattedSize : "大小未知")
+                .font(.caption)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .frame(minHeight: WallpaperPreviewChrome.target)
+        .wallpaperPreviewGlass()
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("分辨率 \(resolution)，原图大小 \(formattedSize)")
+        .accessibilityIdentifier("detail.metadata")
+    }
+
+    private var headerActions: some View {
+        HStack(spacing: 0) {
+            Button {
+                if canDisplay { showsInformation = true }
+            } label: {
+                WallpaperPreviewChrome.icon("info", width: 50)
+            }
+            .accessibilityLabel("壁纸信息")
+            .accessibilityIdentifier("detail.info")
+
+            Menu {
+                if let originalURL {
+                    ShareLink(item: originalURL) {
+                        Label("分享原站", systemImage: "square.and.arrow.up")
+                    }
+                    .accessibilityHint("分享原站页面链接，不上传图片")
+                    .accessibilityIdentifier("detail.share")
+                    Link(destination: originalURL) {
+                        Label("查看 Wallhaven 原站页面", systemImage: "arrow.up.right.square")
+                    }
+                }
+                if let sourceURL {
+                    Link(destination: sourceURL) {
+                        Label("打开外部图片来源", systemImage: "safari")
+                    }
+                }
+            } label: {
+                WallpaperPreviewChrome.icon("ellipsis", width: 50)
+            }
+            .disabled(originalURL == nil && sourceURL == nil)
+            .accessibilityLabel("更多操作")
+            .accessibilityIdentifier("detail.more")
+        }
+        .buttonStyle(.plain)
+        .wallpaperPreviewGlass(interactive: true)
+    }
+
+    private var informationSheet: some View {
+        NavigationStack {
+            // A sheet is above the root's scene privacy cover; gate its content here too.
+            if canDisplay && (scenePhase == .active || (wallpaper.isSFW && current.isSFW)) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        overview
+                        detailStatus
+                        information
+                        if let tags = current.tags, !tags.isEmpty { tagsSection(tags) }
+                        sourceSection
+                        Text("预览已优化内存占用，保存时下载原图。图片版权归原作者所有；其他用途请先确认授权。")
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: 720)
+                    .frame(maxWidth: .infinity)
+                    .padding(20)
+                }
+                .navigationTitle("壁纸信息")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("完成") { showsInformation = false }
+                    }
+                }
+            } else {
+                Label("内容已隐藏", systemImage: "lock.shield")
+            }
+        }
+        .foregroundStyle(.white)
+        .tint(accent)
+        .environment(\.colorScheme, .dark)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(background)
     }
 
     private var overview: some View {
@@ -146,8 +262,7 @@ struct WallpaperDetailView: View {
     private var information: some View {
         VStack(alignment: .leading, spacing: 15) {
             sectionTitle("图片信息", symbol: "info.circle")
-            infoRow("分辨率", value: current.resolution.isEmpty
-                    ? "\(current.dimensionX) × \(current.dimensionY)" : current.resolution)
+            infoRow("分辨率", value: resolution)
             infoRow("原图大小", value: formattedSize)
             infoRow("图片格式", value: current.fileType.isEmpty ? "未知" : current.fileType)
             infoRow("浏览 / 原站收藏", value: "\(current.views.formatted()) / \(current.favorites.formatted())")
@@ -223,76 +338,70 @@ struct WallpaperDetailView: View {
     }
 
     private var actionBar: some View {
-        VStack(spacing: 8) {
-            if let message = photoSaver.message {
-                HStack(spacing: 8) {
-                    if photoSaver.isSaving { ProgressView().tint(accent) }
-                    Text(message)
-                        .font(.footnote)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(.white.opacity(0.85))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
+        let isFavorite = favorites.contains(current)
+        return VStack(spacing: 0) {
+            Button(action: saveOriginal) {
+                WallpaperPreviewChrome.icon("square.and.arrow.down", height: WallpaperPreviewChrome.railCellHeight)
             }
-            if let error = favorites.errorMessage {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(Color(red: 1, green: 0.73, blue: 0.55))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(photoSaver.isSaving || saveTask != nil)
+            .accessibilityLabel(Text(photoSaver.isSaving ? "保存中…" : "保存原图"))
+            .accessibilityHint("点击后才申请照片添加权限，并将原图保存到系统相册")
+            .accessibilityIdentifier("detail.save")
+
+            Button {
+                guard canDisplay else { return }
+                favorites.toggle(current, access: access.snapshot)
+            } label: {
+                WallpaperPreviewChrome.icon(isFavorite ? "heart.fill" : "heart", height: WallpaperPreviewChrome.railCellHeight)
+                    .foregroundStyle(isFavorite ? accent : .white)
             }
-            HStack(spacing: 8) {
-                Button { favorites.toggle(current, access: access.snapshot) } label: {
-                    actionLabel(favorites.contains(current) ? "已收藏" : "收藏",
-                                symbol: favorites.contains(current) ? "heart.fill" : "heart")
-                }
-                .accessibilityHint("收藏记录仅保存在本机")
-                .accessibilityIdentifier("detail.favorite")
-                Button {
-                    guard canDisplay, saveTask == nil, !photoSaver.isSaving else { return }
-                    let selected = current
-                    let revision = access.revision
-                    saveTask = Task {
-                        defer { saveTask = nil }
-                        guard !Task.isCancelled, access.revision == revision,
-                              access.snapshot.canView(selected) else { return }
-                        await photoSaver.save(selected)
-                    }
-                } label: {
-                    actionLabel(photoSaver.isSaving ? "保存中…" : "保存原图",
-                                symbol: "square.and.arrow.down")
-                }
-                .disabled(photoSaver.isSaving)
-                .accessibilityHint("点击后才申请照片添加权限，并将原图保存到系统相册")
-                .accessibilityIdentifier("detail.save")
-                if let originalURL {
-                    ShareLink(item: originalURL) {
-                        actionLabel("分享原站", symbol: "square.and.arrow.up")
-                    }
-                    .accessibilityHint("分享原站页面链接，不上传图片")
-                    .accessibilityIdentifier("detail.share")
-                } else {
-                    actionLabel("无法分享", symbol: "square.and.arrow.up")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(accent)
+            .accessibilityLabel(Text(isFavorite ? "已收藏" : "收藏"))
+            .accessibilityAddTraits(isFavorite ? .isSelected : [])
+            .accessibilityHint("收藏记录仅保存在本机")
+            .accessibilityIdentifier("detail.favorite")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .qibiGlass(cornerRadius: 28)
-        .environment(\.colorScheme, .dark)
+        .buttonStyle(.plain)
+        .wallpaperPreviewGlass(interactive: true)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("detail.actionBar")
     }
 
-    private func actionLabel(_ text: String, symbol: String) -> some View {
-        VStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 19, weight: .medium))
-            Text(text).font(.caption.weight(.medium))
+    @ViewBuilder private var actionFeedback: some View {
+        if photoSaver.message != nil || favorites.errorMessage != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if let message = photoSaver.message {
+                    HStack(spacing: 8) {
+                        if photoSaver.isSaving { ProgressView().tint(accent).accessibilityHidden(true) }
+                        Text(message).foregroundStyle(.white.opacity(0.85))
+                    }
+                }
+                if let error = favorites.errorMessage {
+                    Text(error).foregroundStyle(Color(red: 1, green: 0.73, blue: 0.55))
+                }
+            }
+            .font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .wallpaperPreviewGlass()
+            .frame(maxWidth: 420)
+            .padding(.horizontal, WallpaperPreviewChrome.inset)
+            .padding(.bottom, WallpaperPreviewChrome.inset + WallpaperPreviewChrome.railCellHeight * 2 + 10)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
         }
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .contentShape(Rectangle())
+    }
+
+    private func saveOriginal() {
+        guard canDisplay, saveTask == nil, !photoSaver.isSaving else { return }
+        let selected = current
+        let revision = access.revision
+        saveTask = Task {
+            defer { saveTask = nil }
+            guard !Task.isCancelled, access.revision == revision,
+                  access.snapshot.canView(selected) else { return }
+            await photoSaver.save(selected)
+        }
     }
 
     private func sectionTitle(_ title: String, symbol: String) -> some View {
@@ -308,6 +417,13 @@ struct WallpaperDetailView: View {
             Text(value).multilineTextAlignment(.trailing).textSelection(.enabled)
         }
         .font(.subheadline)
+    }
+
+    private var resolution: String {
+        let value = current.resolution.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.isEmpty, value != "未知" { return value }
+        if current.dimensionX > 0, current.dimensionY > 0 { return "\(current.dimensionX)x\(current.dimensionY)" }
+        return "未知"
     }
 
     private var formattedSize: String {
@@ -357,7 +473,7 @@ struct WallpaperDetailView: View {
             try Task.checkCancellation()
             guard detailRequest == token, access.revision == revision else { return }
             guard access.snapshot.canView(detail) else { throw WallhavenAPIError.unsafeContent }
-            detailedWallpaper = detail
+            verifiedDetail = (detail, revision)
         } catch {
             guard !Task.isCancelled, detailRequest == token, access.revision == revision else { return }
             let apiError = error as? WallhavenAPIError
@@ -367,5 +483,26 @@ struct WallpaperDetailView: View {
             let reason = apiError?.errorDescription ?? "暂时无法补充完整详情，请稍后重试。"
             detailError = wallpaper.isSFW ? reason + " 当前仍展示已有信息。" : reason
         }
+    }
+}
+
+/// Shared dimensions for the two floating rails and the header. The image itself has no glass.
+enum WallpaperPreviewChrome {
+    static let inset: CGFloat = 20
+    static let target: CGFloat = 44
+    static let railCellHeight: CGFloat = 54
+
+    @MainActor static func icon(_ symbol: String, width: CGFloat = target, height: CGFloat = target) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 21, weight: .medium))
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+    }
+}
+
+extension View {
+    func wallpaperPreviewGlass(interactive: Bool = false) -> some View {
+        qibiGlass(cornerRadius: WallpaperPreviewChrome.target / 2,
+                  tint: .black.opacity(0.28), interactive: interactive)
     }
 }

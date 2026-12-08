@@ -52,7 +52,7 @@ python3 scripts/generate_project.py
 bash scripts/build_unsigned.sh
 ```
 
-成功后生成 `dist/Qibi_1.3.3_unsigned.ipa`。脚本明确关闭代码签名；不用开发者证书、描述文件或 Apple ID，也不执行签名导出。
+当前对照预览分支成功后生成 `dist/Qibi_1.3.4_unsigned.ipa`；不是已发布正式版。脚本明确关闭代码签名；不用开发者证书、描述文件或 Apple ID，也不执行签名导出。
 
 Xcode 中也可以打开 `Qibi.xcodeproj`，选择 `Qibi` scheme。若要自行签名安装，请自行设置唯一 Bundle Identifier 和开发团队；不要把证书或私钥提交到仓库。
 

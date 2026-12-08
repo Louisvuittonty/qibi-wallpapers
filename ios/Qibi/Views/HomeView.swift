@@ -7,6 +7,7 @@ struct HomeView: View {
     @StateObject private var feed = FeedStore()
     @EnvironmentObject private var access: AccessStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .footnote) private var purityTrackWidth: CGFloat = 172
     @AppStorage("discover.sort") private var kind: FeedKind = .latest
     @AppStorage("discover.category") private var categoryRaw = WallpaperCategory.all.rawValue
     @AppStorage("discover.minimum") private var minimumRaw = MinimumResolution.any.rawValue
@@ -53,8 +54,7 @@ struct HomeView: View {
                             .padding(.horizontal, 14)
                         WallpaperFeedResults(feed: feed, wallpapers: visible,
                                              reload: refresh, paginate: paginate)
-                            .padding(.horizontal, 5)
-                            .padding(.top, 5)
+                            .padding(.top, 3)
                             .padding(.bottom, 112)
                     } header: { homeHeader }
                 }
@@ -72,7 +72,7 @@ struct HomeView: View {
         .navigationTitle("首页")
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsFilters) {
-            FiltersView(filters: preferredFilters, apply: rememberFilters)
+            FiltersView(filters: preferredFilters, entry: .home, apply: rememberFilters)
         }
         .sheet(isPresented: $showsAccessSettings) {
             NavigationStack {
@@ -101,11 +101,12 @@ struct HomeView: View {
     }
 
     private var homeHeader: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 8) {
             HStack(spacing: 8) {
                 HomeSegmentRail(titles: sortOptions.map(\.title),
                                 selection: sortOptions.firstIndex(of: kind),
-                                railID: "home.sortMenu", controlID: "home.sort.segments", label: "壁纸排序") { index in
+                                railID: "home.sortMenu", controlID: "home.sort.segments", label: "壁纸排序",
+                                minimumSegmentWidth: 54, horizontalTitlePadding: 20) { index in
                     kind = sortOptions[index]
                     return true
                 }
@@ -115,9 +116,10 @@ struct HomeView: View {
                     }
                 } label: {
                     Image(systemName: showsPurity ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 20, weight: .semibold))
-                        .frame(width: 46, height: 46)
-                        .qibiGlass(cornerRadius: 24, interactive: true)
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .qibiGlass(cornerRadius: 22, interactive: true)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
@@ -128,21 +130,18 @@ struct HomeView: View {
             }
             if showsPurity || kind == .toplist {
                 HStack(spacing: 8) {
-                    if showsPurity {
-                        purityBar
-                    } else {
-                        Spacer(minLength: 0)
-                    }
+                    Spacer(minLength: 0)
                     if kind == .toplist { rankingMenu }
-                    if showsPurity { filterButton }
+                    if showsPurity {
+                        purityBar.frame(maxWidth: purityTrackWidth)
+                        filterButton
+                    }
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 5)
-        .padding(.bottom, 8)
-        // Keep the pinned rail floating over the feed. Individual controls provide
-        // the glass, so wallpaper remains visible while scrolling beneath it.
+        .padding(.horizontal, 20)
+        .padding(.bottom, 3)
+        // The pinned controls deliberately do not add a backdrop across the feed.
         .background(Color.clear)
     }
 
@@ -182,7 +181,8 @@ struct HomeView: View {
         return VStack(alignment: .leading, spacing: 3) {
             HomeSegmentRail(titles: titles,
                             selection: purityOptions.firstIndex(of: effective),
-                            railID: "home.purityMenu", controlID: "home.purity.segments", label: "内容分级") { index in
+                            railID: "home.purityMenu", controlID: "home.purity.segments", label: "内容分级",
+                            minimumSegmentWidth: 50, horizontalTitlePadding: 8, minimumRailHeight: 40) { index in
                 let value = purityOptions[index]
                 guard !value.requiresSensitiveAccess || access.snapshot.canAccessSensitive else {
                     showsAccessSettings = true
@@ -210,10 +210,11 @@ struct HomeView: View {
     private var filterButton: some View {
         Button { showsFilters = true } label: {
             Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: 20, weight: .medium))
+                .font(.system(size: 18, weight: .medium))
+                .frame(width: 36, height: 36)
+                .qibiGlass(cornerRadius: 18, interactive: true)
                 .frame(width: 44, height: 44)
-                .qibiGlass(cornerRadius: 22, interactive: true)
-                .contentShape(Circle())
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .fixedSize()

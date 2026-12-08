@@ -18,6 +18,38 @@ final class HomeNavigationUITests: XCTestCase {
     private let hittableWaitTimeout: TimeInterval = 60
     private var diagnosticApp: XCUIApplication?
 
+    func testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed() throws {
+        let app = try launchHome()
+        defer { app.terminate() }
+        let card = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "wallpaper.")
+        ).firstMatch
+        try tap(card, named: "public SFW wallpaper card")
+
+        let back = button("detail.back", in: app)
+        let info = button("detail.info", in: app)
+        try requireHittable(back, named: "preview back control")
+        try requireExists(identified("detail.metadata", in: app), named: "resolution and file size")
+        try requireHittable(info, named: "wallpaper info")
+        try requireHittable(identified("detail.more", in: app), named: "wallpaper more menu")
+        try requireHittable(button("detail.save", in: app), named: "original download control")
+        try requireHittable(button("detail.favorite", in: app), named: "local favorite control")
+        let homeTab = tab(0, in: app)
+        XCTAssertFalse(homeTab.exists && homeTab.isHittable,
+                       "The wallpaper preview must not have a usable root dock.")
+        try requireHittable(button("detail.zoom", in: app), named: "loaded wallpaper framing control")
+        attachScreenshot("detail-immersive-wallpaper", in: app)
+
+        try tap(info, named: "wallpaper info")
+        let infoBar = app.navigationBars["壁纸信息"]
+        try requireExists(infoBar, named: "wallpaper information panel")
+        attachScreenshot("detail-information-panel", in: app)
+        try tap(infoBar.buttons["完成"], named: "close wallpaper information")
+        try tap(back, named: "return from wallpaper preview")
+        try requireRoot(0, in: app)
+        try requireSelected(tab(0, in: app), named: "restored home dock tab")
+    }
+
     func testPurityToggleChangesOnlySecondRowWithoutOpeningSortMenu() throws {
         let app = try launchHome()
         let original = try expansion(in: app)

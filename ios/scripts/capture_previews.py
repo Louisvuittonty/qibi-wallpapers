@@ -19,6 +19,10 @@ out.mkdir(parents=True, exist_ok=True)
 attachments = ROOT / 'logs/ui-test-attachments'
 manifest = json.loads((attachments / 'manifest.json').read_text())
 evidence = {
+    'testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed': [
+        ('detail-immersive-wallpaper', 'detail-immersive-wallpaper'),
+        ('detail-information-panel', 'detail-information-panel'),
+    ],
     'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls': [
         ('home-before-scroll-glass-rails', 'home-before-scroll-ui'),
         ('home-scrolled-glass-rails', 'home-scrolled-ui'),
@@ -74,4 +78,4 @@ for name, appearance, args in [
     time.sleep(16 if name.startswith('discover') else 12 if name.startswith('home') else 5)
     sim('io', udid, 'screenshot', out / (name + '.png'))
 sim('terminate', udid, 'io.github.louisvuittonty.qibi')
-print('Captured 19 genuine simulator screenshots: 13 previews plus real feed scroll, sort drag and tab drag before/after pairs. Public SFW only; no credentials.')
+print('Captured 21 genuine simulator screenshots: 13 previews plus real wallpaper preview, feed scroll, sort drag and tab drag evidence. Public SFW only; no credentials.')

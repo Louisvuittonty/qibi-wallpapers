@@ -10,10 +10,10 @@ struct FavoritesView: View {
         return favorites.wallpapers.filter { policy.canView($0) }
     }
 
-    private var filtered: [Wallpaper] {
+    private func filtered(_ wallpapers: [Wallpaper]) -> [Wallpaper] {
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return visible }
-        return visible.filter {
+        guard !term.isEmpty else { return wallpapers }
+        return wallpapers.filter {
             $0.id.localizedCaseInsensitiveContains(term) ||
             $0.resolution.localizedCaseInsensitiveContains(term) ||
             $0.category.localizedCaseInsensitiveContains(term) ||
@@ -22,8 +22,9 @@ struct FavoritesView: View {
     }
 
     var body: some View {
-        Group {
-            if visible.isEmpty {
+        let available = visible
+        return Group {
+            if available.isEmpty {
                 ContentUnavailableView {
                     Label(favorites.wallpapers.isEmpty ? "把喜欢的风景留下" : "没有当前可显示的收藏",
                           systemImage: favorites.wallpapers.isEmpty ? "heart" : "lock.shield")
@@ -33,29 +34,21 @@ struct FavoritesView: View {
                          : "部分收藏因内容授权而隐藏，记录没有删除。")
                 }
             } else {
+                let results = filtered(available)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text("我的风景集").font(.title3.weight(.semibold))
-                            Spacer()
-                            Text("\(visible.count) 张")
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        Text("收藏记录保存在本机；浏览图片仍需联网。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if filtered.isEmpty {
+                    Group {
+                        if results.isEmpty {
                             ContentUnavailableView {
                                 Label("收藏中没有找到", systemImage: "magnifyingglass")
                             } description: {
                                 Text("试试壁纸编号、分辨率或已经加载过的英文标签。")
                             }
                         } else {
-                            WallpaperGrid(wallpapers: filtered)
+                            WallpaperGrid(wallpapers: results)
                         }
                     }
-                    .padding(18)
+                    .padding(.horizontal, 6)
+                    .padding(.top, 4)
                     .padding(.bottom, 100)
                     .frame(maxWidth: 1400)
                     .frame(maxWidth: .infinity)
@@ -66,6 +59,22 @@ struct FavoritesView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { QibiCanvas() }
         .navigationTitle("收藏")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !available.isEmpty {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text("收藏").font(.headline)
+                        Text("(\(available.count))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("收藏，\(available.count) 张")
+                    .accessibilityAddTraits(.isHeader)
+                }
+            }
+        }
         .accessibilityIdentifier("favorites.screen")
     }
 }

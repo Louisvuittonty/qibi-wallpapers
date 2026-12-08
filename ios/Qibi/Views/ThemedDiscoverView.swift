@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @MainActor
 struct ThemedDiscoverView: View {
@@ -13,27 +14,31 @@ struct ThemedDiscoverView: View {
     var body: some View {
         GeometryReader { geometry in
             let metrics = cardMetrics(width: geometry.size.width)
+            // Only the wide iPad layout is evidenced. Nil denotes the grouped Nature shelf.
+            let sections: [DiscoveryTopic?] = metrics.isWide
+                ? [.photography, .space, nil, .abstract, .cityscape]
+                : DiscoverySection.allCases.map(\.portraitTopic)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
-                    ForEach(DiscoverySection.allCases) { section in
-                        VStack(alignment: .leading, spacing: 10) {
-                            sectionHeader(section)
-                            if let topic = section.portraitTopic {
-                                portraitRow(topic, metrics: metrics)
+                    ForEach(sections, id: \.self) { topic in
+                        VStack(alignment: .leading, spacing: metrics.isWide ? 4 : 8) {
+                            sectionHeader(topic, metrics: metrics)
+                            if let topic {
+                                wallpaperRow(topic, metrics: metrics)
                             } else {
                                 natureRow(metrics: metrics)
                             }
                         }
-                        .accessibilityIdentifier("discover.section.\(section.id)")
+                        .accessibilityIdentifier("discover.section.\(topic?.id ?? DiscoverySection.nature.id)")
                     }
                     Text("主题预览仅包含公开 SFW 壁纸")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, metrics.inset)
                         .accessibilityIdentifier("discover.sfwNotice")
                 }
-                .padding(.top, 10)
+                .padding(.top, metrics.isWide ? 18 : 10)
                 .padding(.bottom, 110)
             }
             .coordinateSpace(name: DiscoveryPreviewBounds.spaceName)
@@ -73,41 +78,45 @@ struct ThemedDiscoverView: View {
         .environment(\.qibiImageRetryEpoch, imageRetryEpoch)
     }
 
-    private func sectionHeader(_ section: DiscoverySection) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text(section.title)
-                .font(.title2.bold())
+    private func sectionHeader(_ topic: DiscoveryTopic?, metrics: CardMetrics) -> some View {
+        let title = topic == .cityscape ? "城市风光" : (topic?.title ?? DiscoverySection.nature.title)
+        return HStack(alignment: .center, spacing: 12) {
+            Text(title)
+                .font(metrics.isWide ? .title3.weight(.semibold) : .headline)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            if let topic = section.portraitTopic {
+            if let topic {
                 QibiGlassControls {
                     NavigationLink {
-                        WallpaperCollectionView(title: topic.title, query: topic.query)
+                        WallpaperCollectionView(title: title, query: topic.query)
                     } label: {
                         HStack(spacing: 5) {
                             Text("查看全部")
                             Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.bold))
+                                .font(.caption2.weight(.semibold))
                                 .accessibilityHidden(true)
                         }
-                        .font(.caption.weight(.semibold))
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(.primary)
-                        .padding(.horizontal, 13)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .frame(minHeight: 31)
+                        .qibiGlass(cornerRadius: 20, interactive: true)
                         .frame(minHeight: 44)
-                        .qibiGlass(cornerRadius: 24, interactive: true)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("查看全部\(topic.title)壁纸")
+                    .accessibilityLabel("查看全部\(title)壁纸")
                     .accessibilityHint("打开主题合集，预览为公开 SFW 内容")
                     .accessibilityIdentifier("discover.seeAll.\(topic.id)")
                 }
             }
         }
         .frame(minHeight: 44)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, metrics.inset)
     }
 
-    private func portraitRow(_ topic: DiscoveryTopic, metrics: CardMetrics) -> some View {
+    private func wallpaperRow(_ topic: DiscoveryTopic, metrics: CardMetrics) -> some View {
         let preview = discovery.preview(for: topic)
         let wallpapers = preview.wallpapers.filter { $0.isSFW && access.snapshot.canView($0) }
         return VStack(alignment: .leading, spacing: 10) {
@@ -115,51 +124,51 @@ struct ThemedDiscoverView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 10) {
                         ForEach(Array(wallpapers.prefix(10))) { wallpaper in
-                            wallpaperLink(wallpaper, topic: topic, size: metrics.portrait)
+                            wallpaperLink(wallpaper, topic: topic, metrics: metrics)
                         }
                     }
                     .scrollTargetLayout()
                 }
-                .contentMargins(.horizontal, 14, for: .scrollContent)
-                .frame(height: metrics.portrait.height)
+                .contentMargins(.horizontal, metrics.inset, for: .scrollContent)
+                .frame(height: metrics.wallpaper.height)
                 if preview.isLoading {
                     ProgressView("正在更新…")
                         .font(.caption)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, metrics.inset)
                 }
                 if let error = preview.errorMessage {
-                    rowMessage(topic, message: error, isError: true)
+                    rowMessage(topic, message: error, isError: true, inset: metrics.inset)
                 }
             } else if preview.phase == .idle || preview.isLoading {
-                portraitPlaceholders(topic, size: metrics.portrait)
+                wallpaperPlaceholders(topic, metrics: metrics)
             } else {
                 rowMessage(topic, message: preview.errorMessage ?? "暂时没有找到这个主题的公开壁纸。",
-                           isError: preview.errorMessage != nil)
-                    .frame(minHeight: metrics.portrait.height, alignment: .center)
+                           isError: preview.errorMessage != nil, inset: metrics.inset)
+                    .frame(minHeight: metrics.wallpaper.height, alignment: .center)
             }
         }
         .background { previewBounds(topic) }
     }
 
-    private func portraitPlaceholders(_ topic: DiscoveryTopic, size: CGSize) -> some View {
+    private func wallpaperPlaceholders(_ topic: DiscoveryTopic, metrics: CardMetrics) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 ForEach(0..<5) { _ in
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
                         .fill(Color(uiColor: .secondarySystemBackground))
-                        .frame(width: size.width, height: size.height)
+                        .frame(width: metrics.wallpaper.width, height: metrics.wallpaper.height)
                 }
             }
-            .padding(.horizontal, 14)
         }
+        .contentMargins(.horizontal, metrics.inset, for: .scrollContent)
         .scrollDisabled(true)
         .overlay { ProgressView().allowsHitTesting(false) }
-        .frame(height: size.height)
+        .frame(height: metrics.wallpaper.height)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("正在加载\(topic.title)主题，公开 SFW 壁纸")
     }
 
-    private func wallpaperLink(_ wallpaper: Wallpaper, topic: DiscoveryTopic, size: CGSize) -> some View {
+    private func wallpaperLink(_ wallpaper: Wallpaper, topic: DiscoveryTopic, metrics: CardMetrics) -> some View {
         NavigationLink {
             // Recheck at the destination as well as before creating the link.
             if wallpaper.isSFW && access.snapshot.canView(wallpaper) {
@@ -169,8 +178,8 @@ struct ThemedDiscoverView: View {
             }
         } label: {
             RemoteImage(url: wallpaper.thumbs.large, maxPixel: 700)
-                .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .frame(width: metrics.wallpaper.width, height: metrics.wallpaper.height)
+                .clipShape(RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous))
                 .overlay(alignment: .topTrailing) {
                     if favorites.contains(wallpaper) {
                         Image(systemName: "heart.fill")
@@ -208,17 +217,18 @@ struct ThemedDiscoverView: View {
             // HStack gives the enclosing vertical scroll an intrinsic height,
             // including multiline error/retry captions at large Dynamic Type.
             // Actual preview requests are still gated by viewport geometry.
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: metrics.isWide ? 10 : 12) {
                 ForEach(DiscoveryTopic.natureTopics) { topic in
-                    natureCard(topic, size: metrics.nature)
+                    natureCard(topic, metrics: metrics)
                 }
             }
             .scrollTargetLayout()
         }
-        .contentMargins(.horizontal, 14, for: .scrollContent)
+        .contentMargins(.horizontal, metrics.inset, for: .scrollContent)
     }
 
-    private func natureCard(_ topic: DiscoveryTopic, size: CGSize) -> some View {
+    private func natureCard(_ topic: DiscoveryTopic, metrics: CardMetrics) -> some View {
+        let size = metrics.nature
         let preview = discovery.preview(for: topic)
         let cover = preview.wallpapers.first { $0.isSFW && access.snapshot.canView($0) }
         return VStack(alignment: .leading, spacing: 8) {
@@ -233,7 +243,7 @@ struct ThemedDiscoverView: View {
                     // Contrast is part of the photograph, not a glass sheet.
                     Color.black.opacity(cover == nil ? 0.58 : 0.28)
                     Text(topic.title)
-                        .font(.title.bold())
+                        .font(metrics.isWide ? .title2.weight(.semibold) : .title.bold())
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
@@ -242,7 +252,7 @@ struct ThemedDiscoverView: View {
                         .padding(20)
                 }
                 .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous))
                 .overlay(alignment: .topTrailing) {
                     if preview.isLoading {
                         ProgressView().tint(.white).padding(14)
@@ -280,7 +290,7 @@ struct ThemedDiscoverView: View {
         }
     }
 
-    private func rowMessage(_ topic: DiscoveryTopic, message: String, isError: Bool) -> some View {
+    private func rowMessage(_ topic: DiscoveryTopic, message: String, isError: Bool, inset: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(isError ? "这个主题暂时无法加载" : "暂无公开壁纸",
                   systemImage: isError ? "exclamationmark.circle" : "photo")
@@ -303,7 +313,7 @@ struct ThemedDiscoverView: View {
             .accessibilityIdentifier("discover.retry.\(topic.id)")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, inset)
     }
 
     private func previewBounds(_ topic: DiscoveryTopic) -> some View {
@@ -316,20 +326,38 @@ struct ThemedDiscoverView: View {
     }
 
     private struct CardMetrics {
-        let portrait: CGSize
+        let isWide: Bool
+        let wallpaper: CGSize
         let nature: CGSize
+
+        var inset: CGFloat { isWide ? 16 : 14 }
+        var cornerRadius: CGFloat { isWide ? 12 : 16 }
     }
 
     private func cardMetrics(width: CGFloat) -> CardMetrics {
+        if UIDevice.current.userInterfaceIdiom == .pad && width >= 700 {
+            // Reserve one leading inset, two gaps and a peek of the next card.
+            let contentWidth = width - 36
+            let wallpaperWidth = contentWidth / 2.15
+            let natureWidth = contentWidth / 2.75
+            let natureHeight = natureWidth / 2.08
+            return CardMetrics(
+                isWide: true,
+                wallpaper: CGSize(width: wallpaperWidth, height: wallpaperWidth * 9 / 16),
+                nature: CGSize(width: natureWidth,
+                               height: dynamicTypeSize.isAccessibilitySize ? max(220, natureHeight) : natureHeight)
+            )
+        }
+
+        // Preserve the existing compact layout without extrapolating the iPad rows.
         let regular = sizeClass == .regular
-        let portraitWidth = regular
+        let wallpaperWidth = regular
             ? min(154, max(124, (width - 28) / 5.2))
             : min(128, max(96, (width - 28) / 3.23))
-        // Wider iPad covers also keep the initial viewport to one nature query,
-        // instead of firing one search for every label in a fully exposed row.
         let natureWidth = regular ? max(360, width * 0.68) : min(320, max(232, width * 0.66))
         return CardMetrics(
-            portrait: CGSize(width: portraitWidth, height: min(280, portraitWidth * 216 / 112)),
+            isWide: false,
+            wallpaper: CGSize(width: wallpaperWidth, height: min(280, wallpaperWidth * 216 / 112)),
             nature: CGSize(width: natureWidth,
                            height: dynamicTypeSize.isAccessibilitySize ? 220 : (regular ? 210 : 148))
         )
