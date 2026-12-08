@@ -811,7 +811,6 @@ private struct WallpaperRelatedShelf: View {
                                 .frame(width: CGFloat(placement.width), height: CGFloat(placement.height))
                                 .clipShape(shape)
                                 .contentShape(shape)
-                                .accessibilityHidden(true)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("相似壁纸，\(item.resolution)")
@@ -853,6 +852,7 @@ private struct WallpaperRelatedShelf: View {
         } else {
             Text(results.isEmpty ? "没有找到相似壁纸" : "没有更多内容了")
                 .font(.caption).foregroundStyle(.white.opacity(0.78))
+                .accessibilityIdentifier(results.isEmpty ? "detail.related.empty" : "detail.related.end")
         }
     }
 

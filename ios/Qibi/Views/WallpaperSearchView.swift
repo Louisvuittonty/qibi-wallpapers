@@ -42,7 +42,6 @@ struct WallpaperSearchView: View {
     @Binding var historyJSON: String
     let usesNativeField: Bool
     let isNativeFieldActive: Bool
-    let isNativeFieldEditing: Bool
     let submit: (String) -> Void
     let close: () -> Void
     @FocusState private var fallbackFocused: Bool
@@ -69,9 +68,6 @@ struct WallpaperSearchView: View {
         .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
             if !usesNativeField {
                 fallbackField
-            } else if isNativeFieldEditing && hasQuery {
-                // SwiftUI does not expose an AX identifier for the keyboard key.
-                submitButton.padding(.trailing, 16)
             }
         }
         .background {

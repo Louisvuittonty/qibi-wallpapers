@@ -151,8 +151,8 @@ final class HomeNavigationUITests: XCTestCase {
         attach("search-native-entry", in: app)
         field.tap()
         let query = "nature"
-        field.typeText(query)
-        try tap(id("search.submit", in: app), "native search submission")
+        // Submit from the actual system SearchField, as in the reference.
+        field.typeText(query + "\n")
         try checkCollection("“\(query)” 的搜索结果", in: app)
         try ready(id("collection.togglePurity", in: app), "results-header purity toggle")
         try selected(id("collection.purity.sfw", in: app), "public SFW results purity")
@@ -192,9 +192,14 @@ final class HomeNavigationUITests: XCTestCase {
         app.swipeUp()
         let related = id("detail.related", in: app)
         try visible(related, "similar wallpapers shelf")
-        let relatedCard = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "detail.related.")).firstMatch
-        try visible(relatedCard, "actual public SFW related card", timeout: 30)
-        try ready(relatedCard, "related card scrolled into view")
+        let relatedCard = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier MATCHES %@", "detail[.]related[.][a-zA-Z0-9]{6}")).firstMatch
+        let empty = id("detail.related.empty", in: app)
+        // Some real public responses contain only the current wallpaper. Do
+        // not interpret a network error or an endless spinner as valid empty.
+        try expect("The shelf must load public SFW cards or a confirmed empty state", timeout: 35) {
+            relatedCard.isHittable || empty.isHittable
+        }
         XCTAssertFalse(zoom.isHittable, "The up-swipe exposes the shelf instead of the hero controls")
         attach("detail-related-wallpapers", in: app)
 
@@ -225,7 +230,7 @@ final class HomeNavigationUITests: XCTestCase {
             thenHoldForDuration: 0.20)
         try selected(discover, "discovery tab after dragging")
         XCTAssertFalse(home.isSelected)
-        let seeAll = app.buttons["discover.seeAll.space"].firstMatch
+        let seeAll = id("discover.seeAll.space", in: app)
         try ready(seeAll, "discovery space section action")
         try ready(searchTab(in: app), "discovery search tab")
         attach("navigation-drag-after", in: app)
@@ -368,10 +373,10 @@ final class HomeNavigationUITests: XCTestCase {
         try expect("\(name) must expose AX selected") { element.isSelected }
     }
 
-    private func expect(_ message: String, _ predicate: () -> Bool) throws {
+    private func expect(_ message: String, timeout: TimeInterval = 12, _ predicate: () -> Bool) throws {
         // This bounds polling, not a synchronous AX IPC. xcodebuild's per-case
         // timeout and the host process watchdog supply the actual hard bounds.
-        let deadline = ProcessInfo.processInfo.systemUptime + 12
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
         repeat {
             if predicate() { return }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.35))

@@ -29,6 +29,7 @@ struct ThemedDiscoverView: View {
                                 natureRow(metrics: metrics)
                             }
                         }
+                        .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("discover.section.\(topic?.id ?? DiscoverySection.nature.id)")
                     }
                     Text("主题预览仅包含公开 SFW 壁纸")

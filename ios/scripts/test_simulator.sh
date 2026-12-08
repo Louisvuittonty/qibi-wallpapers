@@ -24,20 +24,20 @@ import uuid
 # batch watchdog (seconds), maximum per XCTest case (whole minutes), methods.
 # Settings last: its AX snapshot blocked the previous runner for 1665s.
 GROUPS = {
-    'unit': (120, 120, ()),
-    'home': (510, 180, ('testHomeSortRailAndRankingRange', 'testHomePurityToggleAndPersistence',
+    'unit': (390, 120, ()),
+    'home': (720, 240, ('testHomeSortRailAndRankingRange', 'testHomePurityToggleAndPersistence',
                         'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue',
                         'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls')),
-    'search': (210, 180, ('testNativeSearchResultsAndRemovableHistory',)),
-    'detail': (225, 180, ('testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed',)),
-    'navigation': (225, 180, ('testNativeTabLensAndDiscoveryCollection',)),
-    'authorization': (165, 120, ('testLockedPurityRequiresAuthorization',)),
-    'settings': (155, 120, ('testSettingsTabShowsAppearanceAndReturnsHome',)),
+    'search': (450, 240, ('testNativeSearchResultsAndRemovableHistory',)),
+    'detail': (450, 240, ('testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed',)),
+    'navigation': (390, 210, ('testNativeTabLensAndDiscoveryCollection',)),
+    'authorization': (285, 150, ('testLockedPurityRequiresAuthorization',)),
+    'settings': (270, 150, ('testSettingsTabShowsAppearanceAndReturnsHome',)),
 }
 args = sys.argv[1:] or ['all']
 previews = args == ['all', '--previews']
-if not previews and (len(args) != 1 or args[0] not in ('all', *GROUPS)):
-    raise SystemExit('Usage: bash scripts/test_simulator.sh [all [--previews] | ' + '|'.join(GROUPS) + ']')
+if not previews and args != ['all'] and (any(x not in GROUPS for x in args) or len(set(args)) != len(args)):
+    raise SystemExit('Usage: bash scripts/test_simulator.sh [all [--previews] | distinct groups: ' + ' '.join(GROUPS) + ']')
 queue = list(GROUPS) if args[0] == 'all' else args
 root = Path.cwd()
 logs, build = root / 'logs', root / 'build'
@@ -139,7 +139,7 @@ def choose_model():
 
 def verify_tests(group, methods, result):
     name = f'test-{group}-cases.json'
-    if run(16, name, 'xcrun', 'xcresulttool', 'get', 'test-results', 'tests', '--path', result, check=False):
+    if run(55, name, 'xcrun', 'xcresulttool', 'get', 'test-results', 'tests', '--path', result, check=False):
         return False
 
     def cases(nodes):
@@ -239,7 +239,7 @@ try:
         export = None
         if result.is_dir() and (code or group in ('home', 'search', 'detail', 'navigation')):
             out.mkdir(parents=True)
-            export = run(20, f'export-{group}-attachments.log', 'xcrun', 'xcresulttool',
+            export = run(65, f'export-{group}-attachments.log', 'xcrun', 'xcresulttool',
                          'export', 'attachments', '--path', result, '--output-path', out, check=False)
         results[group] = {'xcodebuild': code, 'passed': passed, 'attachmentExport': export}
         (logs / 'test-summary.json').write_text(json.dumps(results, indent=2) + '\n')

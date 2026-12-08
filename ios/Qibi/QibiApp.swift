@@ -171,7 +171,6 @@ private struct RootView: View {
             WallpaperSearchView(draft: $searchDraft, historyJSON: $searchHistory,
                                 usesNativeField: usesNativeField,
                                 isNativeFieldActive: showsSearch && searchPath.isEmpty,
-                                isNativeFieldEditing: nativeSearchPresented,
                                 submit: submitSearch, close: leaveSearch)
                 .toolbar(usesNativeField ? .automatic : .hidden, for: .tabBar)
                 .navigationDestination(for: WallpaperSearchRoute.self) { route in

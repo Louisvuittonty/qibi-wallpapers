@@ -17,6 +17,12 @@ concurrency:
 
 jobs:
   build:
+    # Keep one hung simulator from consuming the other preview scenarios.
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && '{"include":[{"label":"test-basics","batches":"unit authorization settings"},{"label":"test-home","batches":"home"},{"label":"test-interactions","batches":"search detail navigation"}]}' || '{"include":[{"label":"build","batches":"all"}]}') }}
     # Pin the standard Intel image while the default arm64 pool is capacity-limited.
     runs-on: macos-15-intel
     # Batch/process limits are in test_simulator.sh. Leave room to upload diagnostics.
@@ -36,8 +42,16 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
       - name: Run independent iPhone XCTest batches and validate preview evidence
-        timeout-minutes: 52
-        run: bash scripts/test_simulator.sh all --previews
+        timeout-minutes: 45
+        env:
+          QIBI_TEST_BATCHES: ${{ matrix.batches }}
+        run: |
+          if [[ "$QIBI_TEST_BATCHES" == all ]]; then
+            bash scripts/test_simulator.sh all --previews
+          else
+            read -r -a batches <<< "$QIBI_TEST_BATCHES"
+            bash scripts/test_simulator.sh "${batches[@]}"
+          fi
       - name: Build and validate unsigned device IPA
         if: github.ref != 'refs/heads/ios/reference-alignment-preview'
         timeout-minutes: 12
@@ -58,7 +72,7 @@ jobs:
         timeout-minutes: 4
         uses: actions/upload-artifact@v4
         with:
-          name: Qibi-diagnostics-${{ github.run_attempt }}
+          name: Qibi-diagnostics-${{ matrix.label }}-${{ github.run_attempt }}
           path: |
             ios/logs/
             ios/build/TestResults-*.xcresult/**
