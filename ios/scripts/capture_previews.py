@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Capture actual, credential-free simulator UI after XCTest on the macOS runner."""
+"""Export named XCTest screenshots; optionally capture existing DEBUG previews on the owned simulator."""
+import argparse
 import json
 from pathlib import Path
 import shutil
@@ -8,74 +9,98 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-if sys.platform != 'darwin':
-    raise SystemExit('Actual iOS Simulator on macOS is required.')
-selection = json.loads((ROOT / 'logs/simulator-selection.json').read_text())
-udid = selection['udid']
-app = ROOT / 'build/simulator/Build/Products/Debug-iphonesimulator/Qibi.app'
-out = ROOT / 'logs/screenshots'
-out.mkdir(parents=True, exist_ok=True)
-# Match the actual xcresulttool manifest, not file ordering or a preview flag.
-attachments = ROOT / 'logs/ui-test-attachments'
-manifest = json.loads((attachments / 'manifest.json').read_text())
-evidence = {
-    'testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed': [
-        ('detail-immersive-wallpaper', 'detail-immersive-wallpaper'),
-        ('detail-information-panel', 'detail-information-panel'),
-    ],
-    'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls': [
-        ('home-before-scroll-glass-rails', 'home-before-scroll-ui'),
-        ('home-scrolled-glass-rails', 'home-scrolled-ui'),
-    ],
-    'testNativeSortLensDragsToAdjacentSegment': [
-        ('home-sort-drag-before', 'home-sort-drag-before'),
-        ('home-sort-drag-after', 'home-sort-drag-after'),
-    ],
-    'testNativeTabLensDragsToAdjacentDestination': [
-        ('navigation-drag-before', 'navigation-drag-before'),
-        ('navigation-drag-after', 'navigation-drag-after'),
-    ],
+LOG = ROOT / 'logs'
+APP_ID = 'io.github.louisvuittonty.qibi'
+EVIDENCE = {
+    'home': {
+        'testHomeSortRailAndRankingRange': ('home-sort-rail-leading', 'home-sort-rail-trailing', 'home-toplist-range-menu'),
+        'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue': ('home-filters-direction',),
+        'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls': (
+            ('home-before-scroll-glass-rails', 'home-before-scroll-ui'), ('home-scrolled-glass-rails', 'home-scrolled-ui'),
+        ),
+    },
+    'search': {'testNativeSearchResultsAndRemovableHistory': (
+        'search-native-entry', 'search-results-nature', 'search-retained-history',
+    )},
+    'detail': {'testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed': (
+        'detail-immersive-wallpaper', 'detail-related-wallpapers', 'detail-information-panel',
+    )},
+    'navigation': {'testNativeTabLensAndDiscoveryCollection': (
+        'navigation-drag-before', 'navigation-drag-after', 'discover-space-collection', 'favorites-root',
+    )},
 }
-for method, shots in evidence.items():
-    entries = [a for test in manifest
-               if method in test['testIdentifier']
-               for a in test['attachments']]
-    for label, destination in shots:
-        matches = [a for a in entries
-                   if a.get('suggestedHumanReadableName', '').startswith(label + '_')]
-        if len(matches) != 1:
-            raise SystemExit(f'Expected one genuine {label} attachment, found {len(matches)}')
-        source = (attachments / matches[0]['exportedFileName']).resolve()
-        if source.parent != attachments.resolve() or not source.is_file() or source.suffix != '.png':
-            raise SystemExit(f'Missing or invalid PNG attachment for {label}')
-        shutil.copy2(source, out / (destination + '.png'))
-def sim(*args):
-    subprocess.run(['xcrun', 'simctl', *map(str, args)], check=True)
-sim('install', udid, app)
-sim('status_bar', udid, 'override', '--time', '9:41', '--dataNetwork', 'wifi',
-    '--wifiMode', 'active', '--wifiBars', '3', '--batteryState', 'charged', '--batteryLevel', '100')
-for name, appearance, args in [
-    ('settings-light', 'light', ['--qibi-preview-settings']),
-    ('settings-dark', 'dark', ['--qibi-preview-settings']),
-    ('home-light', 'light', ['--qibi-preview-home']),
-    ('home-dark', 'dark', ['--qibi-preview-home']),
-    ('home-toplist-dark', 'dark', ['--qibi-preview-toplist']),
-    ('home-favorites-dark', 'dark', ['--qibi-preview-favorites']),
-    ('home-views-dark', 'dark', ['--qibi-preview-views']),
-    ('discover-dark', 'dark', ['--qibi-preview-discover']),
-    ('discover-light', 'light', ['--qibi-preview-discover']),
-    ('home-filters-dark', 'dark', ['--qibi-preview-filters']),
-    ('home-filters-light', 'light', ['--qibi-preview-filters']),
-    ('search-dark', 'dark', ['--qibi-preview-search']),
-    # Last: this preview intentionally changes the persisted second-row visibility.
-    ('home-purity-collapsed-dark', 'dark', ['--qibi-preview-home', '--qibi-preview-purity-collapsed']),
-]:
-    sim('ui', udid, 'appearance', appearance)
-    sim('launch', '--terminate-running-process', udid, 'io.github.louisvuittonty.qibi',
-        '-AppleLanguages', '(zh-Hans)', '-AppleLocale', 'zh_Hans_CN',
-        '-discover.purity', 'sfw', *args)
-    # Remote CI only: allow SwiftUI layout/appearance and public SFW loads to settle.
-    time.sleep(16 if name.startswith('discover') else 12 if name.startswith('home') else 5)
-    sim('io', udid, 'screenshot', out / (name + '.png'))
-sim('terminate', udid, 'io.github.louisvuittonty.qibi')
-print('Captured 21 genuine simulator screenshots: 13 previews plus real wallpaper preview, feed scroll, sort drag and tab drag evidence. Public SFW only; no credentials.')
+
+
+def export_evidence(out):
+    copies = []
+    for group, tests in EVIDENCE.items():
+        directory = (LOG / 'ui-test-attachments' / group).resolve()
+        manifest = json.loads((directory / 'manifest.json').read_text())
+        for method, shots in tests.items():
+            entries = [a for test in manifest
+                       if test['testIdentifier'].split('/')[-1].removesuffix('()') == method
+                       for a in test['attachments']]
+            for shot in shots:
+                label, destination = (shot, shot) if isinstance(shot, str) else shot
+                matches = [a for a in entries if a.get('suggestedHumanReadableName', '').startswith(label + '_')]
+                if len(matches) != 1:
+                    raise SystemExit(f'{group}/{method}: expected one XCTest attachment {label}, found {len(matches)}')
+                source = (directory / matches[0]['exportedFileName']).resolve()
+                if source.parent != directory or not source.is_file() or source.suffix.lower() != '.png':
+                    raise SystemExit(f'{group}/{method}: missing or invalid PNG for {label}')
+                with source.open('rb') as file:
+                    if file.read(8) != b'\x89PNG\r\n\x1a\n':
+                        raise SystemExit(f'{group}/{method}: invalid PNG header for {label}')
+                copies.append((source, out / f'{destination}.png'))
+    out.mkdir(parents=True, exist_ok=True)
+    for source, destination in copies:
+        shutil.copy2(source, destination)
+    print(f'Exported {len(copies)} genuine XCTest PNGs; all attachment names matched.')
+
+
+def capture_static(out):
+    if sys.platform != 'darwin':
+        raise SystemExit('Actual iOS Simulator on macOS is required for static previews.')
+    selection = json.loads((LOG / 'simulator-selection.json').read_text())
+    udid = selection['udid']
+    if not selection['name'].startswith('Qibi XCTest ') or udid == selection.get('templateUDID'):
+        raise SystemExit('Static previews require the fresh simulator owned by test_simulator.sh.')
+
+    def sim(*args):
+        subprocess.run(['xcrun', 'simctl', *map(str, args)], check=True, timeout=16)
+
+    app = ROOT / 'build/simulator/Build/Products/Debug-iphonesimulator/Qibi.app'
+    sim('install', udid, app)
+    sim('status_bar', udid, 'override', '--time', '9:41', '--dataNetwork', 'wifi',
+        '--wifiMode', 'active', '--wifiBars', '3', '--batteryState', 'charged', '--batteryLevel', '100')
+    for name, appearance, scene in [
+        ('settings-light', 'light', 'settings'), ('settings-dark', 'dark', 'settings'),
+        ('home-light', 'light', 'home'), ('home-dark', 'dark', 'home'),
+        ('home-toplist-dark', 'dark', 'toplist'), ('home-favorites-dark', 'dark', 'favorites'),
+        ('home-views-dark', 'dark', 'views'), ('discover-dark', 'dark', 'discover'),
+        ('discover-light', 'light', 'discover'), ('home-filters-dark', 'dark', 'filters'),
+        ('home-filters-light', 'light', 'filters'), ('search-dark', 'dark', 'search'),
+        ('home-purity-collapsed-dark', 'dark', 'purity-collapsed'),
+    ]:
+        sim('ui', udid, 'appearance', appearance)
+        sim('launch', '--terminate-running-process', udid, APP_ID,
+            '-AppleLanguages', '(zh-Hans)', '-AppleLocale', 'zh_Hans_CN', '-discover.purity', 'sfw',
+            f'--qibi-preview-{scene}')
+        # Static visual aids only; XCTest gates on AX and live public SFW content, not sleeps.
+        time.sleep(16 if name.startswith('discover') else 12 if name.startswith('home') else 5)
+        sim('io', udid, 'screenshot', out / f'{name}.png')
+    print('Captured the 13 static DEBUG previews, public SFW only, on a disposable iPhone.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--with-static', action='store_true', help='internal: test_simulator.sh all --previews')
+    args = parser.parse_args()
+    out = LOG / 'screenshots'
+    export_evidence(out)
+    if args.with_static:
+        capture_static(out)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,9 +1,8 @@
 #!/bin/bash
-# Pick an installed, available iPhone simulator on iOS 26.x, then run hosted XCTest.
-set -Eeuo pipefail
+# macOS only. Build once; separate public XCTest invocations and result bundles.
+set -euo pipefail
 export LC_ALL=C
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if [[ "$(uname -s)" != Darwin ]]; then
   echo 'Simulator tests require macOS and full Xcode.' >&2
   exit 1
@@ -11,75 +10,242 @@ fi
 for tool in xcodebuild xcrun python3; do
   command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
-mkdir -p logs build
-LOG="$ROOT/logs"
-RESULT="$ROOT/build/TestResults.xcresult"
-export_test_attachments() {
-  local status=$?
-  trap - EXIT
-  if [[ -d "$RESULT" ]]; then
-    # Best effort even on test failure; never replace xcodebuild's exit status.
-    set +e
-    xcrun xcresulttool export attachments --path "$RESULT" \
-      --output-path "$LOG/ui-test-attachments" 2>&1 | tee "$LOG/export-ui-attachments.log"
-  fi
-  if [[ "$status" -ne 0 ]]; then
-    echo 'Simulator test failed. Inspect logs/test.log and build/TestResults.xcresult.' >&2
-  fi
-  exit "$status"
-}
-trap export_test_attachments EXIT
-python3 scripts/generate_project.py | tee "$LOG/generate-project-test.log"
-xcodebuild -version | tee "$LOG/xcode-test-version.log"
-xcrun simctl list devices available --json > "$LOG/simulator-devices.json"
-xcrun simctl list runtimes --json > "$LOG/simulator-runtimes.json"
-UDID="$(python3 - "$LOG" <<'PY'
-import json, os, re, sys
+exec python3 - "$@" <<'PY'
+import json
+import os
 from pathlib import Path
-log = Path(sys.argv[1])
-runtimes = json.loads((log / 'simulator-runtimes.json').read_text())['runtimes']
-versions = {}
-for runtime in runtimes:
-    if runtime.get('isAvailable') and '.iOS-' in runtime['identifier']:
-        version = tuple(int(n) for n in runtime['version'].split('.'))
-        if version >= (26, 0) and version < (27, 0):
-            versions[runtime['identifier']] = version
-candidates = []
-for runtime, devices in json.loads((log / 'simulator-devices.json').read_text())['devices'].items():
-    if runtime not in versions:
-        continue
-    for device in devices:
-        is_iphone = 'iPhone' in device.get('deviceTypeIdentifier', '') or device['name'].startswith('iPhone')
-        if device.get('isAvailable') and is_iphone:
-            candidates.append({**device, 'runtime': runtime, 'version': versions[runtime]})
-requested = os.environ.get('SIMULATOR_UDID')
-if requested:
-    candidates = [device for device in candidates if device['udid'] == requested]
-if not candidates:
-    raise SystemExit('No available iPhone simulator on iOS 26.x. Install an iOS runtime in Xcode Settings > Components. '
-                     'SIMULATOR_UDID, if set, must identify an available iPhone.')
-# Prefer a recent full-screen phone, rather than lexicographically choosing SE.
-# Explicit SIMULATOR_UDID still wins and remains useful for legacy-size checks.
-def model_preference(device):
-    match = re.fullmatch(r'iPhone\s+(\d+)(.*)', device['name'])
-    if match is None:
-        return (0, 0, 0)
-    generation, suffix = int(match.group(1)), match.group(2).strip()
-    rank = {'Pro': 5, '': 4, 'Pro Max': 3, 'Plus': 2}.get(suffix, 1)
-    return (1, generation, rank)
-chosen = max(candidates, key=lambda d: (d['version'], model_preference(d),
-                                       d['state'] == 'Booted', d['name'], d['udid']))
-(log / 'simulator-selection.json').write_text(json.dumps(chosen, indent=2) + '\n')
-print(chosen['udid'])
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import uuid
+
+# batch watchdog (seconds), maximum per XCTest case (whole minutes), methods.
+# Settings last: its AX snapshot blocked the previous runner for 1665s.
+GROUPS = {
+    'unit': (120, 120, ()),
+    'home': (510, 180, ('testHomeSortRailAndRankingRange', 'testHomePurityToggleAndPersistence',
+                        'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue',
+                        'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls')),
+    'search': (210, 180, ('testNativeSearchResultsAndRemovableHistory',)),
+    'detail': (225, 180, ('testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed',)),
+    'navigation': (225, 180, ('testNativeTabLensAndDiscoveryCollection',)),
+    'authorization': (165, 120, ('testLockedPurityRequiresAuthorization',)),
+    'settings': (155, 120, ('testSettingsTabShowsAppearanceAndReturnsHome',)),
+}
+args = sys.argv[1:] or ['all']
+previews = args == ['all', '--previews']
+if not previews and (len(args) != 1 or args[0] not in ('all', *GROUPS)):
+    raise SystemExit('Usage: bash scripts/test_simulator.sh [all [--previews] | ' + '|'.join(GROUPS) + ']')
+queue = list(GROUPS) if args[0] == 'all' else args
+root = Path.cwd()
+logs, build = root / 'logs', root / 'build'
+for directory in (logs, build):
+    directory.mkdir(exist_ok=True)
+derived = build / 'simulator'
+
+
+def interrupt(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, interrupt)
+
+
+def stop(process):
+    # Only this invocation's process group, never other Xcode/simulator jobs.
+    def send(sig):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            pass
+    send(signal.SIGTERM)
+    try:
+        process.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        pass
+    send(signal.SIGKILL)
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run(seconds, log, *command, check=True):
+    # Direct file output avoids blocking forever on inherited stdout/stderr pipes.
+    path = logs / log
+    with path.open('w') as output:
+        with_error = logs / f'{log}.stderr' if path.suffix == '.json' else None
+        error = with_error.open('w') if with_error else output
+        try:
+            process = subprocess.Popen(command, stdout=output, stderr=error, start_new_session=True)
+            try:
+                code = process.wait(timeout=seconds)
+            except subprocess.TimeoutExpired:
+                print(f'{log}: watchdog expired after {seconds}s', file=sys.stderr, flush=True)
+                stop(process)
+                print(f'Qibi watchdog expired after {seconds}s', file=error, flush=True)
+                code = 124
+            except BaseException:
+                stop(process)
+                raise
+        finally:
+            if with_error:
+                error.close()
+    if code:
+        print(f'{log}: exit {code} (see ios/logs/{log})', file=sys.stderr, flush=True)
+        if check:
+            raise SystemExit(code)
+    return code
+
+
+def sim(seconds, log, *command, **kwargs):
+    return run(seconds, log, 'xcrun', 'simctl', *command, **kwargs)
+
+
+def load(name):
+    return json.loads((logs / name).read_text())
+
+
+def choose_model():
+    sim(15, 'simulator-devices.json', 'list', 'devices', 'available', '--json')
+    sim(15, 'simulator-runtimes.json', 'list', 'runtimes', '--json')
+    runtimes = {item['identifier']: tuple(map(int, item['version'].split('.')))
+                for item in load('simulator-runtimes.json')['runtimes']
+                if item.get('isAvailable') and '.iOS-' in item['identifier']}
+    requested = os.environ.get('SIMULATOR_UDID')
+    candidates = []
+    for runtime, devices in load('simulator-devices.json')['devices'].items():
+        if runtimes.get(runtime, (0,))[0] != 26:
+            continue
+        for device in devices:
+            kind = device.get('deviceTypeIdentifier', '')
+            if ('iPhone' in kind and device.get('isAvailable')
+                    and (not requested or requested == device['udid'])):
+                candidates.append({**device, 'runtime': runtime, 'version': runtimes[runtime]})
+    if not candidates:
+        raise SystemExit('No available iOS 26 iPhone type. SIMULATOR_UDID optionally selects an existing device as a model, without modifying it.')
+
+    def preference(device):
+        match = re.fullmatch(r'iPhone\s+(\d+)(.*)', device['name'])
+        generation = int(match[1]) if match else 0
+        rank = {'Pro': 4, '': 3, 'Pro Max': 2, 'Plus': 1}.get(match[2].strip(), 0) if match else 0
+        return device['version'], generation, rank, device['name'], device['udid']
+    return max(candidates, key=preference)
+
+
+def verify_tests(group, methods, result):
+    name = f'test-{group}-cases.json'
+    if run(16, name, 'xcrun', 'xcresulttool', 'get', 'test-results', 'tests', '--path', result, check=False):
+        return False
+
+    def cases(nodes):
+        for node in nodes:
+            if node.get('nodeType') == 'Test Case':
+                yield node
+            yield from cases(node.get('children', []))
+
+    tests = list(cases(load(name)['testNodes']))
+    passed = [t.get('nodeIdentifier', '').split('/')[-1].removesuffix('()') for t in tests
+              if t.get('result') == 'Passed']
+    ok = bool(tests) and len(tests) == len(passed) and (not methods or sorted(passed) == sorted(methods))
+    if not ok:
+        print(f'{group}: requested tests did not all execute exactly once and pass; inspect {name}', file=sys.stderr)
+    return ok
+
+
+# Unrelated failures (test, missing evidence, watchdog) keep the batch red but
+# don't gate later test group invocations. No retries or expected failure masks.
+status = 0
+results = {}
+udid = None
+signing = ('CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'CODE_SIGN_IDENTITY=', 'DEVELOPMENT_TEAM=')
+common = ('-destination-timeout', '30', '-parallel-testing-enabled', 'NO',
+          '-maximum-concurrent-test-simulator-destinations', '1')
+
+
+def bundle(group):
+    return build / f'TestResults-{group}.xcresult'
+
+
+def attachments(group):
+    return logs / 'ui-test-attachments' / group
+
+
+try:
+    for group in queue:
+        for path in (bundle(group), attachments(group)):
+            if path.exists():
+                shutil.rmtree(path)
+    if args[0] == 'all' and (logs / 'screenshots').exists():
+        shutil.rmtree(logs / 'screenshots')
+    (logs / 'test-summary.json').write_text('{}\n')
+    run(20, 'generate-project-test.log', sys.executable, 'scripts/generate_project.py')
+    run(15, 'xcode-test-version.log', 'xcodebuild', '-version')
+    model = choose_model()
+    name = f'Qibi XCTest {uuid.uuid4().hex[:8]}'
+    sim(25, 'simulator-create.log', 'create', name, model['deviceTypeIdentifier'], model['runtime'])
+    created = [line for line in (logs / 'simulator-create.log').read_text().splitlines()
+               if re.fullmatch(r'[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}', line)]
+    if len(created) != 1:
+        raise SystemExit('simctl create did not return one simulator UDID; inspect simulator-create.log')
+    udid = str(uuid.UUID(created[0])).upper()
+    (logs / 'simulator-selection.json').write_text(json.dumps({
+        **model, 'udid': udid, 'name': name, 'templateUDID': model['udid'], 'state': 'Shutdown',
+    }, indent=2) + '\n')
+    where = ('-destination', f'platform=iOS Simulator,id={udid}', *common)
+    for path in (derived / 'Build' / 'Products').glob('Qibi*.xctestrun'):
+        path.unlink()
+    print('==> Build for testing (Xcode 26, unsigned simulator)', flush=True)
+    run(720, 'build-for-testing.log', 'xcodebuild', '-project', 'Qibi.xcodeproj', '-scheme', 'Qibi',
+        '-configuration', 'Debug', '-sdk', 'iphonesimulator', '-derivedDataPath', derived,
+        *where, *signing, 'build-for-testing')
+    runs = list((derived / 'Build' / 'Products').glob('Qibi*.xctestrun'))
+    if len(runs) != 1:
+        raise SystemExit(f'Expected exactly one Qibi .xctestrun, found {len(runs)}')
+    sim(125, 'simulator-boot.log', 'bootstatus', udid, '-b')
+
+    for index, group in enumerate(queue):
+        seconds, allowance, methods = GROUPS[group]
+        identifiers = [f'QibiUITests/HomeNavigationUITests/{method}' for method in methods] or ['QibiTests']
+        result, out = bundle(group), attachments(group)
+        print(f'==> {group}: {allowance}s/case, {seconds}s/watchdog', flush=True)
+        code = run(seconds, f'test-{group}.log', 'xcodebuild', '-xctestrun', runs[0], *where,
+                   '-resultBundlePath', result, '-test-timeouts-enabled', 'YES',
+                   '-default-test-execution-time-allowance', str(allowance),
+                   '-maximum-test-execution-time-allowance', str(allowance),
+                   *(f'-only-testing:{identifier}' for identifier in identifiers), 'test-without-building', check=False)
+        passed = False
+        if not code:
+            try:
+                passed = verify_tests(group, methods, result)
+            except (ValueError, TypeError, KeyError) as exc:
+                print(f'{group}: invalid test result: {exc}', file=sys.stderr)
+        # Best effort on failure (there may be no finalized result bundle).
+        # A successful visual batch needs attachment export for --previews.
+        export = None
+        if result.is_dir() and (code or group in ('home', 'search', 'detail', 'navigation')):
+            out.mkdir(parents=True)
+            export = run(20, f'export-{group}-attachments.log', 'xcrun', 'xcresulttool',
+                         'export', 'attachments', '--path', result, '--output-path', out, check=False)
+        results[group] = {'xcodebuild': code, 'passed': passed, 'attachmentExport': export}
+        (logs / 'test-summary.json').write_text(json.dumps(results, indent=2) + '\n')
+        status = status or code or (0 if passed and not export else 1)
+        print(f'    {group}: {"passed" if passed and not export else "failed"}', flush=True)
+        if code and index + 1 < len(queue):
+            # If testmanagerd survives a case/host timeout, don't reuse its old AX session.
+            sim(16, f'reset-{group}.log', 'shutdown', udid, check=False)
+            sim(90, f'reboot-{group}.log', 'bootstatus', udid, '-b', check=False)
+
+    if not status and previews:
+        print('==> Validate genuine UI-test attachments and collect the existing static previews', flush=True)
+        status = run(250, 'capture-previews.log', sys.executable, 'scripts/capture_previews.py',
+                     '--with-static', check=False)
+finally:
+    if udid:
+        sim(16, 'simulator-shutdown.log', 'shutdown', udid, check=False)
+        deleted = sim(20, 'simulator-delete.log', 'delete', udid, check=False)
+        status = status or deleted
+raise SystemExit(status)
 PY
-)"
-xcrun simctl bootstatus "$UDID" -b 2>&1 | tee "$LOG/simulator-boot.log"
-rm -rf "$RESULT"
-xcodebuild -project Qibi.xcodeproj -scheme Qibi -configuration Debug \
-  -sdk iphonesimulator -destination "platform=iOS Simulator,id=$UDID" \
-  -destination-timeout 120 -derivedDataPath "$ROOT/build/simulator" \
-  -resultBundlePath "$RESULT" -parallel-testing-enabled NO \
-  -maximum-concurrent-test-simulator-destinations 1 \
-  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
-  test 2>&1 | tee "$LOG/test.log"
-echo "XCTest succeeded. Results: $RESULT"

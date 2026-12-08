@@ -52,29 +52,29 @@ private struct RootView: View {
     @State private var selectedTab: QibiRootTab
     @State private var storageError: String?
     @State private var showsStorageError = false
-    @State private var showsSearch = false
+    @AppStorage("search.history") private var searchHistory = "[]"
+    @State private var showsSearch: Bool
+    @State private var searchDraft = ""
+    @State private var nativeSearchPresented = false
+    @State private var searchPath: [WallpaperSearchRoute] = []
 
     init() {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         _selectedTab = State(initialValue: args.contains("--qibi-preview-settings") ? .settings
                              : args.contains("--qibi-preview-discover") ? .discover : .home)
+        _showsSearch = State(initialValue: args.contains("--qibi-preview-search"))
         #else
         _selectedTab = State(initialValue: .home)
+        _showsSearch = State(initialValue: false)
         #endif
     }
 
     var body: some View {
         tabs
-            .sheet(isPresented: $showsSearch) {
-                NavigationStack { WallpaperSearchView() }
-                    .id(access.revision)
-                    .overlay { privacyCover }
-            }
-            .onAppear {
-                #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("--qibi-preview-search") { showsSearch = true }
-                #endif
+            .onChange(of: access.revision) { _, _ in
+                searchPath.removeAll()
+                nativeSearchPresented = false
             }
             .overlay { privacyCover }
             .task { await access.restoreSavedAccessIfNeeded() }
@@ -108,34 +108,94 @@ private struct RootView: View {
                 .accessibilityIdentifier("navigation.tab.\(tab.rawValue)")
             }
             Tab(value: NativeSelection.search, role: .search) {
-                Color.clear.accessibilityHidden(true)
+                searchStack(usesNativeField: true)
             }
             .accessibilityIdentifier("navigation.search")
         }
         .tabViewStyle(.tabBarOnly)
-        .tabBarMinimizeBehavior(.never)
+        .searchable(text: nativeSearchText, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
+        .tabViewSearchActivation(.automatic)
+        .searchToolbarBehavior(searchPath.isEmpty ? .automatic : .minimize)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .onSubmit(of: .search) {
+            if showsSearch && searchPath.isEmpty { submitSearch(searchDraft) }
+        }
     }
 
-    // Search is a modal action, not a fifth page. Keep the current root and its
-    // NavigationStack selected; the search sheet owns its separate navigation.
     private var nativeSelection: Binding<NativeSelection> {
-        Binding(get: { .root(selectedTab) }, set: { selection in
+        Binding(get: { showsSearch ? .search : .root(selectedTab) }, set: { selection in
             switch selection {
-            case .root(let tab): selectedTab = tab
-            case .search: showsSearch = true
+            case .root(let tab):
+                selectedTab = tab
+                if showsSearch { leaveSearch() }
+            case .search:
+                // Selecting the role reveals the field but does not focus it.
+                showsSearch = true
             }
         })
     }
 
+    private var nativeSearchText: Binding<String> {
+        Binding(get: { searchPath.isEmpty ? searchDraft : "" }, set: { text in
+            // UIKit can send a clear while retiring the field on a push. Keep
+            // the committed value so returning from results restores the query.
+            guard showsSearch, searchPath.isEmpty else { return }
+            searchDraft = text
+        })
+    }
+
+    private var nativeSearchPresentation: Binding<Bool> {
+        Binding(get: { nativeSearchPresented }, set: { presented in
+            guard showsSearch else { return }
+            nativeSearchPresented = presented
+            if presented && !searchPath.isEmpty { searchPath.removeAll() }
+        })
+    }
+
     private var fallbackTabs: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: nativeSelection) {
             ForEach(QibiRootTab.allCases, id: \.self) { tab in
                 rootStack(for: tab, usesFallbackDock: true)
                     .tabItem { Label(tab.title, systemImage: tab.symbol) }
-                    .tag(tab)
+                    .tag(NativeSelection.root(tab))
             }
+            searchStack(usesNativeField: false)
+                .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+                .tag(NativeSelection.search)
         }
         .toolbar(.hidden, for: .tabBar)
+    }
+
+    private func searchStack(usesNativeField: Bool) -> some View {
+        NavigationStack(path: $searchPath) {
+            WallpaperSearchView(draft: $searchDraft, historyJSON: $searchHistory,
+                                usesNativeField: usesNativeField,
+                                isNativeFieldActive: showsSearch && searchPath.isEmpty,
+                                isNativeFieldEditing: nativeSearchPresented,
+                                submit: submitSearch, close: leaveSearch)
+                .toolbar(usesNativeField ? .automatic : .hidden, for: .tabBar)
+                .navigationDestination(for: WallpaperSearchRoute.self) { route in
+                    WallpaperCollectionView(title: route.query, query: route.query, style: .search)
+                        .toolbar(usesNativeField ? .automatic : .hidden, for: .tabBar)
+                }
+        }
+        .id(access.revision)
+    }
+
+    private func submitSearch(_ value: String) {
+        let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard showsSearch, searchPath.isEmpty, !query.isEmpty else { return }
+        if let updated = WallpaperSearchHistory.record(query, in: searchHistory) { searchHistory = updated }
+        searchPath.append(WallpaperSearchRoute(query: query))
+        searchDraft = query
+        nativeSearchPresented = false
+    }
+
+    private func leaveSearch() {
+        showsSearch = false
+        nativeSearchPresented = false
+        searchPath.removeAll()
+        searchDraft = ""
     }
 
     private func rootStack(for tab: QibiRootTab, usesFallbackDock: Bool = false) -> some View {
@@ -161,8 +221,7 @@ private struct RootView: View {
         }
     }
 
-    // Only fallback roots own this overlay; no dock is added to a destination
-    // or a sheet, and the native branch never renders it.
+    // Only fallback root pages own this overlay; the native branch never renders it.
     private var floatingDock: some View {
         FloatingNavigationBar(selection: $selectedTab) { showsSearch = true }
             .padding(.horizontal, 18)

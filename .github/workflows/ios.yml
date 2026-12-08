@@ -19,7 +19,8 @@ jobs:
   build:
     # Pin the standard Intel image while the default arm64 pool is capacity-limited.
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    # Batch/process limits are in test_simulator.sh. Leave room to upload diagnostics.
+    timeout-minutes: 70
     defaults:
       run:
         working-directory: ios
@@ -34,15 +35,14 @@ jobs:
           sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-      - name: Regenerate deterministic project
-        run: python3 scripts/generate_project.py
-      - name: Run iPhone simulator XCTest
-        run: bash scripts/test_simulator.sh
+      - name: Run independent iPhone XCTest batches and validate preview evidence
+        timeout-minutes: 52
+        run: bash scripts/test_simulator.sh all --previews
       - name: Build and validate unsigned device IPA
+        timeout-minutes: 12
         run: bash scripts/build_unsigned.sh
-      - name: Capture real iOS 26 UI previews
-        run: python3 scripts/capture_previews.py
       - name: Upload unsigned IPA and SHA-256
+        timeout-minutes: 3
         uses: actions/upload-artifact@v4
         with:
           name: Qibi-1.3.4-reference-preview
@@ -53,11 +53,12 @@ jobs:
           retention-days: 14
       - name: Upload diagnostics, including on failure
         if: always()
+        timeout-minutes: 4
         uses: actions/upload-artifact@v4
         with:
           name: Qibi-diagnostics-${{ github.run_attempt }}
           path: |
             ios/logs/
-            ios/build/TestResults.xcresult/
+            ios/build/TestResults-*.xcresult/**
           if-no-files-found: warn
           retention-days: 7

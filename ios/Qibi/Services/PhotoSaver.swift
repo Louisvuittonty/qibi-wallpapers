@@ -10,8 +10,9 @@ final class PhotoSaver: ObservableObject {
     init() {}
 
     /// Call only in direct response to a user's save action. No library read access is requested.
-    func save(_ wallpaper: Wallpaper) async {
-        guard !isSaving else { return }
+    @discardableResult
+    func save(_ wallpaper: Wallpaper) async -> Bool {
+        guard !isSaving else { return false }
         isSaving = true
         message = "正在准备保存…"
         defer { isSaving = false }
@@ -38,7 +39,7 @@ final class PhotoSaver: ObservableObject {
                 } else {
                     message = "未获得照片添加权限。请前往系统设置中的「栖壁 → 照片」允许添加照片后重试。"
                 }
-                return
+                return false
             }
 
             message = "正在下载原图，请稍候…"
@@ -55,6 +56,7 @@ final class PhotoSaver: ObservableObject {
                 request.addResource(with: .photo, fileURL: file, options: options)
             }
             message = "原图已保存到系统相册。"
+            return true
         } catch is CancellationError {
             message = "保存已取消。"
         } catch let error as ImagePipelineError {
@@ -62,5 +64,6 @@ final class PhotoSaver: ObservableObject {
         } catch {
             message = "未能保存到相册。请检查照片添加权限和设备可用空间后重试。"
         }
+        return false
     }
 }

@@ -125,6 +125,7 @@ extension EnvironmentValues {
 
 struct WallpaperGrid: View {
     let wallpapers: [Wallpaper]
+    var showsFavoriteBadge = true
     @EnvironmentObject private var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
     @State private var containerWidth: CGFloat = 0
@@ -180,7 +181,8 @@ struct WallpaperGrid: View {
         NavigationLink {
             WallpaperDetailView(wallpaper: wallpaper)
         } label: {
-            WallpaperCard(wallpaper: wallpaper, isFavorite: favorites.contains(wallpaper))
+            WallpaperCard(wallpaper: wallpaper, isFavorite: favorites.contains(wallpaper),
+                          showsFavoriteBadge: showsFavoriteBadge)
                 .frame(width: CGFloat(placement.width), height: CGFloat(placement.height))
         }
         .buttonStyle(.plain)
@@ -200,6 +202,7 @@ struct WallpaperGrid: View {
 private struct WallpaperCard: View {
     let wallpaper: Wallpaper
     let isFavorite: Bool
+    let showsFavoriteBadge: Bool
     private let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
     var body: some View {
@@ -207,7 +210,7 @@ private struct WallpaperCard: View {
             .background(Color.secondary.opacity(0.08))
             .clipShape(shape)
             .overlay(alignment: .topTrailing) {
-                if isFavorite {
+                if isFavorite && showsFavoriteBadge {
                     Image(systemName: "heart.fill")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white)

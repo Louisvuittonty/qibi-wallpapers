@@ -6,16 +6,26 @@ import UIKit
 struct ZoomableImageView: View {
     let url: URL
     let maxPixel: CGFloat
+    let framingRequest: Int
+    let cropRatio: CGFloat?
+    let mirrored: Bool
+    let givesVerticalSwipesToShelf: Bool
+    let onImageReady: (Bool) -> Void
     @State private var image: UIImage?
-    @State private var framingRequest = 0
     @State private var errorMessage: String?
     @State private var isLoading = true
     @State private var retry = 0
     @State private var activeRequest = UUID()
 
-    init(url: URL, maxPixel: CGFloat = 3200) {
+    init(url: URL, maxPixel: CGFloat = 3200, framingRequest: Int, cropRatio: CGFloat?,
+         mirrored: Bool, givesVerticalSwipesToShelf: Bool, onImageReady: @escaping (Bool) -> Void) {
         self.url = url
         self.maxPixel = maxPixel
+        self.framingRequest = framingRequest
+        self.cropRatio = cropRatio
+        self.mirrored = mirrored
+        self.givesVerticalSwipesToShelf = givesVerticalSwipesToShelf
+        self.onImageReady = onImageReady
     }
 
     private var requestKey: String { "\(url.absoluteString)|\(maxPixel)|\(retry)" }
@@ -24,9 +34,9 @@ struct ZoomableImageView: View {
         Color.clear
             .overlay {
                 if let image {
-                    // Only the canvas extends under the status area and home indicator.
-                    ZoomScrollContainer(image: image, framingRequest: framingRequest)
-                        .ignoresSafeArea(.container)
+                    ZoomScrollContainer(image: image, framingRequest: framingRequest,
+                                        cropRatio: cropRatio, mirrored: mirrored,
+                                        givesVerticalSwipesToShelf: givesVerticalSwipesToShelf)
                 } else if isLoading {
                     VStack(spacing: 12) {
                         ProgressView().tint(.white)
@@ -50,21 +60,8 @@ struct ZoomableImageView: View {
                     .padding(24)
                 }
             }
-            .overlay(alignment: .bottomLeading) {
-                if image != nil {
-                    Button { framingRequest &+= 1 } label: {
-                        WallpaperPreviewChrome.icon("arrow.up.left.and.arrow.down.right")
-                    }
-                    .buttonStyle(.plain)
-                    .wallpaperPreviewGlass(interactive: true)
-                    .accessibilityLabel("切换预览构图")
-                    .accessibilityHint("查看完整画面，或切换放大与还原")
-                    .accessibilityIdentifier("detail.zoom")
-                    .padding(.leading, WallpaperPreviewChrome.inset)
-                    .padding(.bottom, WallpaperPreviewChrome.inset)
-                }
-            }
             .task(id: requestKey) { await load() }
+            .onChange(of: image != nil, initial: true) { _, ready in onImageReady(ready) }
     }
 
     private func load() async {
@@ -91,16 +88,24 @@ struct ZoomableImageView: View {
 private struct ZoomScrollContainer: UIViewRepresentable {
     let image: UIImage
     let framingRequest: Int
+    let cropRatio: CGFloat?
+    let mirrored: Bool
+    let givesVerticalSwipesToShelf: Bool
 
     func makeUIView(context: Context) -> WallpaperZoomScrollView {
         let view = WallpaperZoomScrollView(frame: .zero, framingRequest: framingRequest)
-        view.setImage(image)
+        configure(view)
         return view
     }
 
     func updateUIView(_ uiView: WallpaperZoomScrollView, context: Context) {
-        uiView.setImage(image)
+        configure(uiView)
         uiView.applyFramingRequest(framingRequest)
+    }
+
+    private func configure(_ view: WallpaperZoomScrollView) {
+        view.givesVerticalSwipesToShelf = givesVerticalSwipesToShelf
+        view.setImage(image, cropRatio: cropRatio, mirrored: mirrored)
     }
 
     static func dismantleUIView(_ uiView: WallpaperZoomScrollView, coordinator: ()) {
@@ -112,9 +117,13 @@ private struct ZoomScrollContainer: UIViewRepresentable {
 @MainActor
 private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate {
     private let imageView = UIImageView()
+    private var originalImage: UIImage?
+    private var appliedCrop: CGFloat?
+    private var isMirrored = false
     private var lastLayoutSize = CGSize.zero
     private var fillScale: CGFloat = 1
     private var lastFramingRequest: Int
+    var givesVerticalSwipesToShelf = false
 
     init(frame: CGRect, framingRequest: Int) {
         lastFramingRequest = framingRequest
@@ -132,6 +141,7 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
         imageView.contentMode = .scaleAspectFit
         imageView.isAccessibilityElement = true
         imageView.accessibilityLabel = "壁纸高清预览"
+        imageView.accessibilityIdentifier = "detail.preview"
         imageView.accessibilityTraits = .image
         imageView.accessibilityHint = "可通过辅助操作放大、查看完整画面或切换构图。"
         imageView.accessibilityCustomActions = [
@@ -147,16 +157,52 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
 
     required init?(coder: NSCoder) { fatalError("仅支持代码创建视图") }
 
-    func setImage(_ image: UIImage) {
-        guard imageView.image !== image else { return }
-        minimumZoomScale = 1
-        maximumZoomScale = 1
-        setZoomScale(1, animated: false)
-        imageView.image = image
-        imageView.frame = CGRect(origin: .zero, size: image.size)
-        contentSize = image.size
-        lastLayoutSize = .zero
-        setNeedsLayout()
+    func setImage(_ image: UIImage, cropRatio: CGFloat?, mirrored: Bool) {
+        let resetsLayout = originalImage !== image || appliedCrop != cropRatio
+        guard resetsLayout || isMirrored != mirrored else { return }
+        originalImage = image
+        appliedCrop = cropRatio
+        isMirrored = mirrored
+        // The pipeline already supplies orientation-normalized, downsampled pixels.
+        // Edits are applied only to that preview, never to a saved original.
+        let edited = Self.editedPreview(image, cropRatio: cropRatio, mirrored: mirrored)
+        if resetsLayout {
+            minimumZoomScale = 1
+            maximumZoomScale = 1
+            setZoomScale(1, animated: false)
+            imageView.image = edited
+            imageView.frame = CGRect(origin: .zero, size: edited.size)
+            contentSize = edited.size
+            lastLayoutSize = .zero
+            setNeedsLayout()
+        } else {
+            imageView.image = edited
+        }
+    }
+
+    private static func editedPreview(_ image: UIImage, cropRatio: CGFloat?, mirrored: Bool) -> UIImage {
+        guard let original = image.cgImage else { return image }
+        var preview = original
+        if let cropRatio, cropRatio.isFinite, cropRatio > 0 {
+            let width = CGFloat(original.width), height = CGFloat(original.height)
+            let croppedWidth = max(1, min(width, (height * cropRatio).rounded(.down)))
+            let croppedHeight = max(1, min(height, (width / cropRatio).rounded(.down)))
+            let rect = CGRect(x: ((width - croppedWidth) / 2).rounded(.down),
+                              y: ((height - croppedHeight) / 2).rounded(.down),
+                              width: croppedWidth, height: croppedHeight)
+            preview = original.cropping(to: rect) ?? original
+        }
+        guard preview !== original || mirrored else { return image }
+        return UIImage(cgImage: preview, scale: image.scale, orientation: mirrored ? .upMirrored : .up)
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if givesVerticalSwipesToShelf, gestureRecognizer === panGestureRecognizer,
+           panGestureRecognizer.numberOfTouches <= 1, zoomScale <= fillScale * 1.025 {
+            let motion = panGestureRecognizer.velocity(in: self)
+            if abs(motion.y) > abs(motion.x) { return false }
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
     func applyFramingRequest(_ request: Int) {

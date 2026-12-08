@@ -1,28 +1,34 @@
 import SwiftUI
 
-/// A full, paginated topic/search destination. Topic previews deliberately start
-/// public SFW; users can explicitly change this page's filters when authorized.
+/// Search results own their filters; theme collections use the quieter, SFW theme route.
 @MainActor
 struct WallpaperCollectionView: View {
+    enum Style: Equatable { case theme, search }
+
     let title: String
     let query: String
+    private let style: Style
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var access: AccessStore
     @StateObject private var feed = FeedStore()
     @State private var selection: SearchFilters
-    @State private var kind: FeedKind = .popular
+    @State private var showsPurity = true
     @State private var showsFilters = false
     @State private var imageRetryEpoch = 0
     @State private var activeRequestID: String?
+    private let kind: FeedKind = .popular
 
-    init(title: String, query: String, filters: SearchFilters = .init()) {
+    init(title: String, query: String, filters: SearchFilters = .init(), style: Style = .theme) {
         self.title = title
         self.query = query
+        self.style = style
         _selection = State(initialValue: filters)
     }
 
     private var effectiveFilters: SearchFilters {
         var result = selection
-        if !access.snapshot.canAccessSensitive { result.purity = .sfw }
+        if style == .theme || !access.snapshot.canAccessSensitive { result.purity = .sfw }
         return result
     }
     private var requestID: String {
@@ -39,61 +45,29 @@ struct WallpaperCollectionView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(kind == .toplist ? "排行榜 · \(selection.topRange.title)" : kind.title)
-                    Text("·").accessibilityHidden(true)
-                    Text(effectiveFilters.purity.title)
-                    Spacer(minLength: 4)
-                    if feed.total > 0 { Text("\(feed.total.formatted()) 张") }
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    Color.clear.frame(height: 0).id("collection.top").accessibilityHidden(true)
+                    Section {
+                        notices
+                        WallpaperFeedResults(feed: feed, wallpapers: visible, reload: refresh, paginate: paginate)
+                            .padding(.bottom, 24)
+                    } header: {
+                        header
+                    }
                 }
-                .font(.caption).foregroundStyle(.secondary)
-                .padding(.horizontal, 9)
-                .padding(.top, 8)
-                if let notice = access.authorizationNotice {
-                    InlineNotice(message: notice, symbol: "lock.shield")
-                }
-                if selection.purity.requiresSensitiveAccess && !access.snapshot.canAccessSensitive {
-                    InlineNotice(message: "已记住此页的分级选择。授权恢复前仅显示安全内容。", symbol: "lock.shield")
-                }
-                WallpaperFeedResults(feed: feed, wallpapers: visible, reload: refresh, paginate: paginate)
+                .frame(maxWidth: 1400)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 5)
-            .padding(.bottom, 24)
-            .frame(maxWidth: 1400)
-            .frame(maxWidth: .infinity)
+            .scrollClipDisabled()
+            .onChange(of: requestID) { _, _ in scroll.scrollTo("collection.top", anchor: .top) }
         }
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .background(QibiTheme.canvas.ignoresSafeArea())
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker("排序", selection: $kind) {
-                        ForEach(FeedKind.allCases) { item in Text(item.title).tag(item) }
-                    }
-                    if kind == .toplist {
-                        Picker("排行时段", selection: $selection.topRange) {
-                            ForEach(TopRange.allCases) { item in Text(item.title).tag(item) }
-                        }
-                    }
-                    Picker("顺序", selection: $selection.order) {
-                        Text("降序").tag(SearchOrder.descending)
-                        Text("升序").tag(SearchOrder.ascending)
-                    }
-                } label: { Image(systemName: "arrow.up.arrow.down") }
-                .accessibilityLabel("更改排序和排行时段")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showsFilters = true } label: { Image(systemName: "line.3.horizontal.decrease") }
-                    .accessibilityLabel("筛选壁纸")
-                    .accessibilityIdentifier("collection.filters")
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsFilters) {
-            FiltersView(filters: selection) { selection = $0 }
+            FiltersView(filters: selection, entry: .collection) { selection = $0 }
         }
         .environment(\.qibiImageRetryEpoch, imageRetryEpoch)
         .task(id: requestID) { await refresh() }
@@ -101,7 +75,113 @@ struct WallpaperCollectionView: View {
             imageRetryEpoch &+= 1
             await refresh()
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("collection.screen")
+        .accessibilityAction(.escape) { dismiss() }
+    }
+
+    private var header: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button { dismiss() } label: {
+                    controlImage("chevron.left")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
+                .accessibilityIdentifier("collection.back")
+
+                heading.frame(maxWidth: .infinity)
+
+                if style == .search {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            showsPurity.toggle()
+                        }
+                    } label: {
+                        glassControl {
+                            BrowseFoldMark(expanded: showsPurity)
+                                .stroke(.primary, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                                .frame(width: 18, height: 18)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showsPurity ? "收起内容分级" : "展开内容分级")
+                    .accessibilityValue(showsPurity ? "已展开" : "已收起")
+                    .accessibilityIdentifier("collection.togglePurity")
+                } else {
+                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+                }
+            }
+            if style == .search && showsPurity { purityRail }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 3)
+        .background { BrowseHeaderBackdrop() }
+    }
+
+    private var heading: some View {
+        Group {
+            if style == .search {
+                Text("“\(title)” 的搜索结果")
+            } else {
+                Text(verbatim: title)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 7)
+                    .qibiGlass(cornerRadius: 20)
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("collection.title")
+    }
+
+    private func controlImage(_ symbol: String, size: CGFloat = 38, tint: Color? = nil) -> some View {
+        glassControl(size: size, tint: tint) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+        }
+    }
+
+    private func glassControl<Icon: View>(size: CGFloat = 38, tint: Color? = nil,
+                                          @ViewBuilder icon: () -> Icon) -> some View {
+        icon()
+            .foregroundStyle(.primary)
+            .frame(width: size, height: size)
+            .qibiGlass(cornerRadius: size / 2, tint: tint, interactive: true)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private var purityRail: some View {
+        BrowsePurityRail(effective: effectiveFilters.purity,
+                         canAccessSensitive: access.snapshot.canAccessSensitive,
+                         id: "collection", select: selectPurity) {
+            showsFilters = true
+        }
+    }
+
+    private func selectPurity(_ option: PurityFilter) {
+        guard !option.requiresSensitiveAccess || access.snapshot.canAccessSensitive else {
+            // The existing collection FiltersView handles key validation and consent.
+            showsFilters = true
+            return
+        }
+        selection.purity = option
+    }
+
+    @ViewBuilder private var notices: some View {
+        if let notice = access.authorizationNotice {
+            InlineNotice(message: notice, symbol: "lock.shield")
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+        }
+        if selection.purity.requiresSensitiveAccess && !access.snapshot.canAccessSensitive {
+            InlineNotice(message: "已记住此页的分级选择。授权恢复前仅显示安全内容。", symbol: "lock.shield")
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+        }
     }
 
     private func refresh() async {

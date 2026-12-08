@@ -7,7 +7,7 @@ struct HomeView: View {
     @StateObject private var feed = FeedStore()
     @EnvironmentObject private var access: AccessStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .footnote) private var purityTrackWidth: CGFloat = 172
+    @GestureState private var horizontalSlide: CGFloat = 0
     @AppStorage("discover.sort") private var kind: FeedKind = .latest
     @AppStorage("discover.category") private var categoryRaw = WallpaperCategory.all.rawValue
     @AppStorage("discover.minimum") private var minimumRaw = MinimumResolution.any.rawValue
@@ -20,7 +20,6 @@ struct HomeView: View {
     @State private var showsFilters = false
     @State private var showsAccessSettings = false
     private let sortOptions = FeedKind.allCases
-    private let purityOptions: [PurityFilter] = [.sfw, .sketchyOnly, .nsfw]
 
     private var preferredFilters: SearchFilters {
         SearchFilters(category: WallpaperCategory(rawValue: categoryRaw) ?? .all,
@@ -56,6 +55,8 @@ struct HomeView: View {
                                              reload: refresh, paginate: paginate)
                             .padding(.top, 3)
                             .padding(.bottom, 112)
+                            .offset(x: reduceMotion ? 0 : horizontalSlide)
+                            .simultaneousGesture(feedPagingGesture)
                     } header: { homeHeader }
                 }
                 .frame(maxWidth: 1400)
@@ -101,22 +102,15 @@ struct HomeView: View {
     }
 
     private var homeHeader: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 13) {
             HStack(spacing: 8) {
-                HomeSegmentRail(titles: sortOptions.map(\.title),
-                                selection: sortOptions.firstIndex(of: kind),
-                                railID: "home.sortMenu", controlID: "home.sort.segments", label: "壁纸排序",
-                                minimumSegmentWidth: 54, horizontalTitlePadding: 20) { index in
-                    kind = sortOptions[index]
-                    return true
-                }
+                HomeSortStrip(selected: kind, period: range, select: chooseSort, selectPeriod: { range = $0 })
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                        showsPurity.toggle()
-                    }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showsPurity.toggle() }
                 } label: {
-                    Image(systemName: showsPurity ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 18, weight: .semibold))
+                    BrowseFoldMark(expanded: showsPurity)
+                        .stroke(.primary, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                        .frame(width: 19, height: 26)
                         .frame(width: 44, height: 44)
                         .qibiGlass(cornerRadius: 22, interactive: true)
                         .contentShape(Circle())
@@ -128,98 +122,58 @@ struct HomeView: View {
                 .accessibilityHint("只控制第二排内容分级的显示，不更改排序或筛选")
                 .accessibilityIdentifier("home.togglePurity")
             }
-            if showsPurity || kind == .toplist {
-                HStack(spacing: 8) {
-                    Spacer(minLength: 0)
-                    if kind == .toplist { rankingMenu }
-                    if showsPurity {
-                        purityBar.frame(maxWidth: purityTrackWidth)
-                        filterButton
-                    }
-                }
+            if showsPurity {
+                BrowsePurityRail(effective: filters.purity,
+                                 canAccessSensitive: access.snapshot.canAccessSensitive,
+                                 id: "home", select: choosePurity, filter: { showsFilters = true })
             }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 3)
-        // The pinned controls deliberately do not add a backdrop across the feed.
-        .background(Color.clear)
+        .background(alignment: .top) { BrowseHeaderBackdrop() }
     }
 
-    private var rankingMenu: some View {
-        Menu {
-            Section("排行榜") {
-                ForEach(TopRange.allCases) { item in
-                    Button {
-                        range = item
-                    } label: {
-                        if range == item {
-                            Label(item.title, systemImage: "checkmark")
-                        } else { Text(item.title) }
-                    }
-                    .accessibilityIdentifier("home.topRange.\(item.rawValue)")
-                }
-            }
-        } label: {
-            Label(range.title, systemImage: "chevron.up.chevron.down")
-                .labelStyle(.titleAndIcon)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 44)
-                .qibiGlass(cornerRadius: 22, interactive: true)
+    private func choosePurity(_ value: PurityFilter) {
+        guard !value.requiresSensitiveAccess || access.snapshot.canAccessSensitive else {
+            showsAccessSettings = true
+            return
         }
-        .accessibilityLabel("排行榜时段，\(range.title)")
-        .accessibilityIdentifier("home.topRangeMenu")
+        purityRaw = value.rawValue
     }
 
-    private var purityBar: some View {
-        let effective = filters.purity
-        let titles = access.snapshot.canAccessSensitive
-            ? ["安全", "敏感", "成人"] : ["安全", "🔒 敏感", "🔒 成人"]
-        return VStack(alignment: .leading, spacing: 3) {
-            HomeSegmentRail(titles: titles,
-                            selection: purityOptions.firstIndex(of: effective),
-                            railID: "home.purityMenu", controlID: "home.purity.segments", label: "内容分级",
-                            minimumSegmentWidth: 50, horizontalTitlePadding: 8, minimumRailHeight: 40) { index in
-                let value = purityOptions[index]
-                guard !value.requiresSensitiveAccess || access.snapshot.canAccessSensitive else {
-                    showsAccessSettings = true
-                    return false
-                }
-                purityRaw = value.rawValue
-                return true
-            }
-            // The native lens selects a single segment. A combination remains in
-            // effect until the user chooses a shortcut or changes it in Filters.
-            if !purityOptions.contains(effective) {
-                Text("当前：\(effective.title)")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .qibiGlass(cornerRadius: 12)
-                    .accessibilityIdentifier("home.purity.combination")
-            }
-        }
+    private func chooseSort(_ value: FeedKind) {
+        guard kind != value else { return }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { kind = value }
     }
 
-    private var filterButton: some View {
-        Button { showsFilters = true } label: {
-            Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: 18, weight: .medium))
-                .frame(width: 36, height: 36)
-                .qibiGlass(cornerRadius: 18, interactive: true)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .accessibilityLabel("筛选方向、类型及分辨率")
-        .accessibilityIdentifier("home.filters")
+    /// A horizontal swipe on the grid changes pages; vertical drags continue to
+    /// belong to its enclosing scroll view. A gesture never fetches more than
+    /// one new sort, and only commits after the user releases it.
+    private var feedPagingGesture: some Gesture {
+        DragGesture(minimumDistance: 22, coordinateSpace: .global)
+            .updating($horizontalSlide) { value, slide, _ in
+                guard self.isHorizontal(value.translation), !self.reduceMotion else { return }
+                let travel = value.translation.width
+                let factor: CGFloat = self.neighboringSort(for: travel) == nil ? 0.12 : 0.82
+                slide = travel * factor
+            }
+            .onEnded { value in
+                let movement = value.translation
+                guard isHorizontal(movement),
+                      abs(movement.width) >= 54 || abs(value.predictedEndTranslation.width) >= 110,
+                      let next = neighboringSort(for: movement.width) else { return }
+                chooseSort(next)
+            }
+    }
+
+    private func isHorizontal(_ movement: CGSize) -> Bool {
+        abs(movement.width) > max(20, abs(movement.height) * 1.65)
+    }
+
+    private func neighboringSort(for horizontal: CGFloat) -> FeedKind? {
+        guard horizontal != 0, let index = sortOptions.firstIndex(of: kind) else { return nil }
+        let next = index + (horizontal < 0 ? 1 : -1)
+        return sortOptions.indices.contains(next) ? sortOptions[next] : nil
     }
 
     @ViewBuilder private var notices: some View {
