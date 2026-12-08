@@ -55,6 +55,9 @@ private struct RootView: View {
     @AppStorage("search.history") private var searchHistory = "[]"
     @State private var showsSearch: Bool
     @State private var searchDraft = ""
+    // Editing from the minimized results toolbar must not erase the committed
+    // query that the search root will show when the user goes back.
+    @State private var resultSearchDraft = ""
     @State private var nativeSearchPresented = false
     @State private var searchPath: [WallpaperSearchRoute] = []
 
@@ -114,12 +117,10 @@ private struct RootView: View {
         }
         .tabViewStyle(.tabBarOnly)
         .searchable(text: nativeSearchText, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
+        .onSubmit(of: .search) { submitSearch(nativeSearchText.wrappedValue) }
         .tabViewSearchActivation(.automatic)
         .searchToolbarBehavior(searchPath.isEmpty ? .automatic : .minimize)
         .tabBarMinimizeBehavior(.onScrollDown)
-        .onSubmit(of: .search) {
-            if showsSearch && searchPath.isEmpty { submitSearch(searchDraft) }
-        }
     }
 
     private var nativeSelection: Binding<NativeSelection> {
@@ -136,19 +137,17 @@ private struct RootView: View {
     }
 
     private var nativeSearchText: Binding<String> {
-        Binding(get: { searchPath.isEmpty ? searchDraft : "" }, set: { text in
-            // UIKit can send a clear while retiring the field on a push. Keep
-            // the committed value so returning from results restores the query.
-            guard showsSearch, searchPath.isEmpty else { return }
-            searchDraft = text
+        Binding(get: { searchPath.isEmpty ? searchDraft : resultSearchDraft }, set: { text in
+            guard showsSearch else { return }
+            if searchPath.isEmpty { searchDraft = text } else { resultSearchDraft = text }
         })
     }
 
     private var nativeSearchPresentation: Binding<Bool> {
         Binding(get: { nativeSearchPresented }, set: { presented in
             guard showsSearch else { return }
+            // Focus can change during the push. It is not a request to pop.
             nativeSearchPresented = presented
-            if presented && !searchPath.isEmpty { searchPath.removeAll() }
         })
     }
 
@@ -183,10 +182,13 @@ private struct RootView: View {
 
     private func submitSearch(_ value: String) {
         let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard showsSearch, searchPath.isEmpty, !query.isEmpty else { return }
+        guard showsSearch, !query.isEmpty else { return }
         if let updated = WallpaperSearchHistory.record(query, in: searchHistory) { searchHistory = updated }
-        searchPath.append(WallpaperSearchRoute(query: query))
+        // Only a real submit opens/replaces results. Back always leads to the
+        // search root with the last submitted term, not another results page.
+        searchPath = [WallpaperSearchRoute(query: query)]
         searchDraft = query
+        resultSearchDraft = ""
         nativeSearchPresented = false
     }
 
@@ -195,6 +197,7 @@ private struct RootView: View {
         nativeSearchPresented = false
         searchPath.removeAll()
         searchDraft = ""
+        resultSearchDraft = ""
     }
 
     private func rootStack(for tab: QibiRootTab, usesFallbackDock: Bool = false) -> some View {

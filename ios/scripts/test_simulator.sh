@@ -223,8 +223,9 @@ try:
         identifiers = [f'QibiUITests/HomeNavigationUITests/{method}' for method in methods] or ['QibiTests']
         result, out = bundle(group), attachments(group)
         print(f'==> {group}: {allowance}s/case, {seconds}s/watchdog', flush=True)
-        code = run(seconds, f'test-{group}.log', 'xcodebuild', '-xctestrun', runs[0], *where,
-                   '-resultBundlePath', result, '-test-timeouts-enabled', 'YES',
+        code = run(seconds, f'test-{group}.log', 'xcodebuild', '-project', 'Qibi.xcodeproj', '-scheme', 'Qibi',
+                   '-configuration', 'Debug', '-sdk', 'iphonesimulator', '-derivedDataPath', derived,
+                   *where, *signing, '-resultBundlePath', result, '-test-timeouts-enabled', 'YES',
                    '-default-test-execution-time-allowance', str(allowance),
                    '-maximum-test-execution-time-allowance', str(allowance),
                    *(f'-only-testing:{identifier}' for identifier in identifiers), 'test-without-building', check=False)

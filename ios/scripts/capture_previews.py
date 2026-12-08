@@ -24,7 +24,7 @@ EVIDENCE = {
         'search-native-entry', 'search-results-nature', 'search-retained-history',
     )},
     'detail': {'testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed': (
-        'detail-immersive-wallpaper', 'detail-related-wallpapers', 'detail-information-panel',
+        'detail-immersive-wallpaper', 'detail-related-wallpapers', 'detail-information-panel', 'detail-report-block-menu',
     )},
     'navigation': {'testNativeTabLensAndDiscoveryCollection': (
         'navigation-drag-before', 'navigation-drag-after', 'discover-space-collection', 'favorites-root',

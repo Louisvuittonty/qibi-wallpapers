@@ -23,8 +23,9 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix: ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && '{"include":[{"label":"test-basics","batches":"unit authorization settings"},{"label":"test-home","batches":"home"},{"label":"test-interactions","batches":"search detail navigation"}]}' || '{"include":[{"label":"build","batches":"all"}]}') }}
-    # Pin the standard Intel image while the default arm64 pool is capacity-limited.
-    runs-on: macos-15-intel
+    # The standalone Intel simulator timed out during scheme/destination discovery.
+    # Use a standard Apple Silicon runner for the two affected test groups only.
+    runs-on: ${{ (matrix.label == 'test-basics' || matrix.label == 'test-interactions') && 'macos-15' || 'macos-15-intel' }}
     # Batch/process limits are in test_simulator.sh. Leave room to upload diagnostics.
     timeout-minutes: 70
     defaults:

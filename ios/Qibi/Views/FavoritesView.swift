@@ -4,6 +4,7 @@ import SwiftUI
 struct FavoritesView: View {
     @EnvironmentObject private var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
+    @ObservedObject private var blocked = BlockedWallpaperStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var photoSaver = PhotoSaver()
     @State private var search = ""
@@ -16,7 +17,7 @@ struct FavoritesView: View {
 
     private var visible: [Wallpaper] {
         let policy = access.snapshot
-        return favorites.wallpapers.filter { policy.canView($0) }
+        return favorites.wallpapers.filter { policy.canView($0) && !blocked.contains($0.id) }
     }
 
     private func filtered(_ wallpapers: [Wallpaper]) -> [Wallpaper] {
@@ -59,10 +60,8 @@ struct FavoritesView: View {
         .background { QibiCanvas() }
         .navigationTitle("收藏")
         .toolbar(.hidden, for: .navigationBar)
-        .alert("本机收藏", isPresented: $showsLocalInfo) {
-            Button("知道了", role: .cancel) { }
-        } message: {
-            Text("收藏仅保存在此设备上。栖壁不会将收藏上传或同步到 iCloud。")
+        .sheet(isPresented: $showsLocalInfo) {
+            localInfoSheet
         }
         .alert("收藏内搜索", isPresented: $showsSearch) {
             TextField("编号、分辨率或标签", text: $searchDraft)
@@ -96,7 +95,52 @@ struct FavoritesView: View {
         .onDisappear { batchTask?.cancel() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { batchTask?.cancel() } }
         .onChange(of: access.revision) { _, _ in batchTask?.cancel() }
+        .onChange(of: blocked.ids) { previous, current in
+            guard batchTask != nil else { return }
+            let added = current.subtracting(previous)
+            if favorites.wallpapers.contains(where: { $0.isSFW && added.contains($0.id.lowercased()) }) {
+                batchTask?.cancel()
+            }
+        }
         .accessibilityIdentifier("favorites.screen")
+    }
+
+    private var localInfoSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("收藏仅保存在此设备上。栖壁不会将收藏上传或同步到 iCloud。")
+                }
+                Section {
+                    if blocked.ids.isEmpty {
+                        Text("暂无屏蔽的壁纸").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(blocked.ids.sorted(), id: \.self) { id in
+                            HStack {
+                                Text(verbatim: id).font(.body.monospaced())
+                                Spacer()
+                                Button("恢复显示") { blocked.restore(id) }
+                                    .buttonStyle(.borderless)
+                                    .frame(minHeight: 44)
+                                    .accessibilityLabel("恢复显示壁纸 \(id)")
+                                    .accessibilityIdentifier("favorites.restore.\(id)")
+                            }
+                        }
+                    }
+                } header: {
+                    Text("本机屏蔽（\(blocked.ids.count)）")
+                } footer: {
+                    Text("这里只记录壁纸编号，不删除收藏。恢复后，壁纸仍按当前的内容授权和筛选显示。")
+                }
+            }
+            .navigationTitle("本机收藏")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showsLocalInfo = false }
+                }
+            }
+        }
     }
 
     private func header(count: Int, canSave: Bool) -> some View {
@@ -119,6 +163,7 @@ struct FavoritesView: View {
             HStack {
                 Button { showsLocalInfo = true } label: { headerIcon("icloud.slash") }
                     .accessibilityLabel("本机收藏，无云端同步")
+                    .accessibilityHint("查看本机说明，或恢复已屏蔽的壁纸")
                     .accessibilityIdentifier("favorites.localInfo")
                 Spacer()
                 Button { confirmsBatchSave = true } label: { headerIcon("square.and.arrow.down.on.square") }
@@ -149,7 +194,7 @@ struct FavoritesView: View {
             Label(text, systemImage: symbol)
         } description: {
             Text(actualEmpty ? "将喜欢的壁纸加入收藏，即可保存在这里。" : available.isEmpty
-                 ? "部分收藏因内容授权而隐藏，记录没有删除。" : "试试壁纸编号、分辨率或已有标签。")
+                 ? "收藏记录仍在；本机屏蔽或内容授权可能隐藏了这些壁纸。" : "试试壁纸编号、分辨率或已有标签。")
         }
     }
 
@@ -159,7 +204,7 @@ struct FavoritesView: View {
             defer { batchTask = nil }
             var saved = 0
             for item in batch {
-                guard !Task.isCancelled, item.isSFW, access.snapshot.canView(item) else { break }
+                guard !Task.isCancelled, item.isSFW, access.snapshot.canView(item), !blocked.contains(item.id) else { break }
                 batchStatus = "正在保存 \(saved + 1) / \(batch.count)"
                 guard await photoSaver.save(item) else { break }
                 saved += 1

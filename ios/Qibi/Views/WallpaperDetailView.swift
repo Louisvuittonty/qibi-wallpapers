@@ -5,6 +5,8 @@ struct WallpaperDetailView: View {
     let wallpaper: Wallpaper
     @EnvironmentObject var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
+    @ObservedObject private var blocked = BlockedWallpaperStore.shared
+    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -22,6 +24,8 @@ struct WallpaperDetailView: View {
     @State private var headerHeight: CGFloat = 44
     @State private var scrollOffset: CGFloat = 0
     @State private var panel: Panel?
+    @State private var confirmsReport = false
+    @State private var confirmsBlock = false
     @State private var tagDestination: WallpaperTag?
     @State private var framingRequest = 0
     @State private var previewReady = false
@@ -64,11 +68,20 @@ struct WallpaperDetailView: View {
     private var originalURL: URL? { Self.externalURL(current.url.absoluteString) }
     private var sourceURL: URL? { Self.externalURL(current.source) }
     private var isSensitive: Bool { !wallpaper.isSFW || !current.isSFW }
+    private var locallyBlocked: Bool { blocked.contains(wallpaper.id) }
+
+    private var reportURL: URL? { Self.reportPage(for: wallpaper.id) }
+
+    // Never use a source URL or a server-provided redirect as the reporting destination.
+    static func reportPage(for id: String) -> URL? {
+        guard id.utf8.count == 6, Wallpaper.isValidID(id) else { return nil }
+        return URL(string: "https://wallhaven.cc/w/\(id.lowercased())")
+    }
 
     // Check the current gate before instantiating any remote image, even during scene changes.
     private var canDisplay: Bool {
         let policy = access.snapshot
-        return blockedRevision != access.revision && policy.canView(wallpaper) && policy.canView(current)
+        return !locallyBlocked && blockedRevision != access.revision && policy.canView(wallpaper) && policy.canView(current)
             && (!isSensitive || (detailedWallpaper != nil && scenePhase == .active))
     }
 
@@ -90,6 +103,11 @@ struct WallpaperDetailView: View {
                             .allowsHitTesting(scrollOffset < 24)
                             .accessibilityHidden(scrollOffset >= 24 || panel != nil)
                     }
+                } else if locallyBlocked {
+                    ContentUnavailableView("这张壁纸已在本机屏蔽", systemImage: "eye.slash",
+                                           description: Text("可在「收藏」左上角的本机说明中恢复。"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier("detail.blocked")
                 } else {
                     lockedPreview.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -121,7 +139,29 @@ struct WallpaperDetailView: View {
         .navigationDestination(item: $tagDestination) { tag in
             WallpaperCollectionView(title: tag.name, query: "id:\(tag.id)")
         }
-        .task(id: "\(wallpaper.id)|\(detailRetry)|\(access.revision)") { await loadDetail() }
+        .alert("前往 Wallhaven 举报？", isPresented: $confirmsReport) {
+            Button("前往官方页面") {
+                guard canDisplay, let reportURL else { return }
+                openURL(reportURL)
+            }
+            .accessibilityIdentifier("detail.confirmReport")
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("将打开 wallhaven.cc 上这张壁纸的页面。请在官网自行决定是否举报；栖壁不会代为发送。")
+        }
+        .alert("仅在本机屏蔽这张壁纸？", isPresented: $confirmsBlock) {
+            Button("屏蔽", role: .destructive) {
+                guard canDisplay else { return }
+                saveTask?.cancel()
+                blocked.block(wallpaper.id)
+                dismiss()
+            }
+            .accessibilityIdentifier("detail.confirmBlock")
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("将隐藏编号 \(wallpaper.id) 的壁纸，不删除收藏、不更改授权。可在「收藏」左上角的本机说明中恢复。")
+        }
+        .task(id: "\(wallpaper.id)|\(detailRetry)|\(access.revision)|\(locallyBlocked)") { await loadDetail() }
         .onChange(of: access.revision) { _, revision in
             saveTask?.cancel()
             if verifiedDetail?.revision != revision { verifiedDetail = nil }
@@ -131,6 +171,9 @@ struct WallpaperDetailView: View {
         .onChange(of: current.path) { _, _ in previewReady = false }
         .onChange(of: canDisplay) { _, visible in
             if !visible {
+                confirmsReport = false
+                confirmsBlock = false
+                saveTask?.cancel()
                 panel = nil
                 previewReady = false
                 scrollOffset = 0
@@ -314,15 +357,16 @@ struct WallpaperDetailView: View {
     private func floatingPanel(_ selected: Panel, layout: WallpaperPreviewLayout) -> some View {
         let atTop = selected == .information || selected == .more
         let alignment: Alignment = atTop ? .topTrailing : selected == .crop ? .bottomLeading : .bottomTrailing
-        let maxWidth: CGFloat = selected == .information ? 312 : 278
+        let maxWidth: CGFloat = selected == .information ? 312 : selected == .more ? 238 : 278
         let maxHeight = min(420, max(96, layout.safeHeight - headerHeight - (atTop ? 34 : layout.railInset + 60)))
         return ViewThatFits(in: .vertical) {
-            panelContents(selected)
+            panelContents(selected).fixedSize(horizontal: false, vertical: true)
             ScrollView { panelContents(selected) }.scrollIndicators(.hidden)
         }
         .frame(width: max(1, min(maxWidth, layout.size.width - 2 * WallpaperPreviewChrome.inset)))
-        .frame(maxHeight: maxHeight)
+        // The glass wraps the content, not the maximum scroll allowance.
         .qibiGlass(cornerRadius: 25, tint: .black.opacity(0.46))
+        .frame(maxHeight: maxHeight, alignment: atTop ? .top : .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(selected == .information ? "detail.infoPanel" : selected == .more ? "detail.morePanel" :
                                  selected == .crop ? "detail.cropPanel" : "detail.toolsPanel")
@@ -401,6 +445,8 @@ struct WallpaperDetailView: View {
                 }
                 detailStatus
             }
+            Divider()
+            externalLinks
         }
     }
 
@@ -430,6 +476,28 @@ struct WallpaperDetailView: View {
     }
 
     private var morePanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                guard canDisplay else { return }
+                closePanel()
+                confirmsReport = true
+            } label: { menuRow("举报", "flag") }
+            .accessibilityHint("确认后前往 Wallhaven 官方页面，自行决定是否举报")
+            .accessibilityIdentifier("detail.report")
+
+            Button {
+                guard canDisplay else { return }
+                closePanel()
+                confirmsBlock = true
+            } label: { menuRow("屏蔽", "eye.slash") }
+            .accessibilityHint("确认后仅在本机隐藏这张壁纸，可恢复")
+            .accessibilityIdentifier("detail.block")
+        }
+        .buttonStyle(.plain)
+        .disabled(reportURL == nil)
+    }
+
+    private var externalLinks: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let originalURL {
                 ShareLink(item: originalURL) { menuRow("分享原站链接", "square.and.arrow.up") }
@@ -629,7 +697,7 @@ struct WallpaperDetailView: View {
         saveTask = Task {
             defer { saveTask = nil }
             guard !Task.isCancelled, access.revision == revision,
-                  access.snapshot.canView(selected) else { return }
+                  !blocked.contains(selected.id), access.snapshot.canView(selected) else { return }
             await photoSaver.save(selected)
         }
     }
@@ -659,7 +727,7 @@ struct WallpaperDetailView: View {
     private func loadDetail() async {
         let revision = access.revision
         let policy = access.snapshot
-        guard policy.canView(wallpaper) else { return }
+        guard !Task.isCancelled, !locallyBlocked, policy.canView(wallpaper) else { return }
         let requestAccess: APIAccess = wallpaper.isSFW ? .publicOnly : policy
         let token = UUID()
         detailRequest = token
@@ -669,12 +737,12 @@ struct WallpaperDetailView: View {
         do {
             let detail = try await WallhavenAPI.shared.detail(id: wallpaper.id, access: requestAccess)
             try Task.checkCancellation()
-            guard detailRequest == token, access.revision == revision else { return }
+            guard detailRequest == token, access.revision == revision, !locallyBlocked else { return }
             guard access.snapshot.canView(detail) else { throw WallhavenAPIError.unsafeContent }
             blockedRevision = nil
             verifiedDetail = (detail, revision)
         } catch {
-            guard !Task.isCancelled, detailRequest == token, access.revision == revision else { return }
+            guard !Task.isCancelled, detailRequest == token, access.revision == revision, !locallyBlocked else { return }
             let apiError = error as? WallhavenAPIError
             if apiError == .unsafeContent { blockedRevision = revision }
             if requestAccess.hasAPIKey {
@@ -745,6 +813,7 @@ private struct WallpaperRelatedShelf: View {
     let scrollSpace: Namespace.ID
     let isExpanded: Bool
 
+    @ObservedObject var blocked = BlockedWallpaperStore.shared
     @StateObject private var feed = FeedStore()
     @State private var attempted = false
     @State private var nearFooter = false
@@ -753,7 +822,7 @@ private struct WallpaperRelatedShelf: View {
 
     private var results: [Wallpaper] {
         // Search policy is public SFW even when the source detail is authorized sensitive content.
-        feed.wallpapers.filter { $0.isSFW && $0.id != originID }
+        feed.wallpapers.filter { $0.isSFW && $0.id != originID && !blocked.contains($0.id) }
     }
 
     private var nextPageTrigger: Int? {

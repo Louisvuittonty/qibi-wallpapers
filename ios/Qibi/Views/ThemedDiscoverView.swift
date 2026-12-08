@@ -6,6 +6,7 @@ struct ThemedDiscoverView: View {
     @StateObject private var discovery = DiscoveryStore()
     @EnvironmentObject private var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
+    @ObservedObject private var blocked = BlockedWallpaperStore.shared
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var visibleTopics: Set<DiscoveryTopic> = []
@@ -119,7 +120,7 @@ struct ThemedDiscoverView: View {
 
     private func wallpaperRow(_ topic: DiscoveryTopic, metrics: CardMetrics) -> some View {
         let preview = discovery.preview(for: topic)
-        let wallpapers = preview.wallpapers.filter { $0.isSFW && access.snapshot.canView($0) }
+        let wallpapers = preview.wallpapers.filter { $0.isSFW && access.snapshot.canView($0) && !blocked.contains($0.id) }
         return VStack(alignment: .leading, spacing: 10) {
             if !wallpapers.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -172,7 +173,7 @@ struct ThemedDiscoverView: View {
     private func wallpaperLink(_ wallpaper: Wallpaper, topic: DiscoveryTopic, metrics: CardMetrics) -> some View {
         NavigationLink {
             // Recheck at the destination as well as before creating the link.
-            if wallpaper.isSFW && access.snapshot.canView(wallpaper) {
+            if wallpaper.isSFW && access.snapshot.canView(wallpaper) && !blocked.contains(wallpaper.id) {
                 WallpaperDetailView(wallpaper: wallpaper)
             } else {
                 ContentUnavailableView("当前无法查看这张壁纸", systemImage: "lock.shield")
@@ -196,7 +197,7 @@ struct ThemedDiscoverView: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button {
-                guard wallpaper.isSFW, access.snapshot.canView(wallpaper) else { return }
+                guard wallpaper.isSFW, access.snapshot.canView(wallpaper), !blocked.contains(wallpaper.id) else { return }
                 favorites.toggle(wallpaper, access: access.snapshot)
             } label: {
                 Label(favorites.contains(wallpaper) ? "取消收藏" : "加入收藏",
@@ -231,7 +232,7 @@ struct ThemedDiscoverView: View {
     private func natureCard(_ topic: DiscoveryTopic, metrics: CardMetrics) -> some View {
         let size = metrics.nature
         let preview = discovery.preview(for: topic)
-        let cover = preview.wallpapers.first { $0.isSFW && access.snapshot.canView($0) }
+        let cover = preview.wallpapers.first { $0.isSFW && access.snapshot.canView($0) && !blocked.contains($0.id) }
         return VStack(alignment: .leading, spacing: 8) {
             NavigationLink {
                 WallpaperCollectionView(title: topic.title, query: topic.query)
@@ -240,6 +241,7 @@ struct ThemedDiscoverView: View {
                     Color(uiColor: .secondarySystemBackground)
                     if let cover {
                         RemoteImage(url: cover.thumbs.large, maxPixel: 1000)
+                            .id(cover.id) // Never reuse a blocked cover's @State image for its replacement.
                     }
                     // Contrast is part of the photograph, not a glass sheet.
                     Color.black.opacity(cover == nil ? 0.58 : 0.28)

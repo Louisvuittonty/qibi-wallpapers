@@ -224,15 +224,19 @@ struct HomeView: View {
 @MainActor
 struct WallpaperFeedResults: View {
     @ObservedObject var feed: FeedStore
+    @ObservedObject var blocked = BlockedWallpaperStore.shared
     let wallpapers: [Wallpaper]
     let reload: () async -> Void
     let paginate: () async -> Void
 
     var body: some View {
+        // Both Home and WallpaperCollectionView pass their access-filtered results here.
+        // Hide IDs at presentation time, without changing server pagination or cached data.
+        let visible = wallpapers.filter { !blocked.contains($0.id) }
         // Keep the footer independently lazy, not eagerly mounted with the full grid.
         // Near-viewport prefetch is permitted; failures still require an explicit retry.
-        LazyVStack(spacing: 12) {
-            if wallpapers.isEmpty {
+        return LazyVStack(spacing: 12) {
+            if visible.isEmpty {
                 if feed.isLoading {
                     VStack(spacing: 14) {
                         ProgressView()
@@ -245,6 +249,15 @@ struct WallpaperFeedResults: View {
                     } description: { Text(message) } actions: {
                         Button("重新加载") { Task { await reload() } }.buttonStyle(.borderedProminent)
                     }
+                } else if !wallpapers.isEmpty {
+                    ContentUnavailableView {
+                        Label("当前结果已在本机屏蔽", systemImage: "eye.slash")
+                    } description: { Text("可在「收藏」左上角的本机说明中恢复。") } actions: {
+                        if feed.hasMore {
+                            Button("加载更多") { Task { await paginate() } }
+                                .buttonStyle(.bordered).accessibilityIdentifier("feed.loadMore")
+                        }
+                    }
                 } else {
                     ContentUnavailableView {
                         Label("没有找到壁纸", systemImage: "photo.on.rectangle.angled")
@@ -253,7 +266,7 @@ struct WallpaperFeedResults: View {
                     }
                 }
             } else {
-                WallpaperGrid(wallpapers: wallpapers)
+                WallpaperGrid(wallpapers: visible)
                 if let message = feed.errorMessage {
                     InlineNotice(message: message).padding(.horizontal, 10)
                 }
