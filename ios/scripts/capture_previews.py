@@ -18,18 +18,33 @@ out.mkdir(parents=True, exist_ok=True)
 # Match the actual xcresulttool manifest, not file ordering or a preview flag.
 attachments = ROOT / 'logs/ui-test-attachments'
 manifest = json.loads((attachments / 'manifest.json').read_text())
-for label, destination in [('home-before-scroll-glass-rails', 'home-before-scroll-ui'),
-                           ('home-scrolled-glass-rails', 'home-scrolled-ui')]:
-    matches = [a for test in manifest
-               if 'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls' in test['testIdentifier']
-               for a in test['attachments']
-               if a.get('suggestedHumanReadableName', '').startswith(label + '_')]
-    if len(matches) != 1:
-        raise SystemExit(f'Expected one genuine {label} attachment, found {len(matches)}')
-    source = (attachments / matches[0]['exportedFileName']).resolve()
-    if source.parent != attachments.resolve() or not source.is_file():
-        raise SystemExit(f'Missing or invalid attachment path for {label}')
-    shutil.copy2(source, out / (destination + '.png'))
+evidence = {
+    'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls': [
+        ('home-before-scroll-glass-rails', 'home-before-scroll-ui'),
+        ('home-scrolled-glass-rails', 'home-scrolled-ui'),
+    ],
+    'testNativeSortLensDragsToAdjacentSegment': [
+        ('home-sort-drag-before', 'home-sort-drag-before'),
+        ('home-sort-drag-after', 'home-sort-drag-after'),
+    ],
+    'testNativeTabLensDragsToAdjacentDestination': [
+        ('navigation-drag-before', 'navigation-drag-before'),
+        ('navigation-drag-after', 'navigation-drag-after'),
+    ],
+}
+for method, shots in evidence.items():
+    entries = [a for test in manifest
+               if method in test['testIdentifier']
+               for a in test['attachments']]
+    for label, destination in shots:
+        matches = [a for a in entries
+                   if a.get('suggestedHumanReadableName', '').startswith(label + '_')]
+        if len(matches) != 1:
+            raise SystemExit(f'Expected one genuine {label} attachment, found {len(matches)}')
+        source = (attachments / matches[0]['exportedFileName']).resolve()
+        if source.parent != attachments.resolve() or not source.is_file() or source.suffix != '.png':
+            raise SystemExit(f'Missing or invalid PNG attachment for {label}')
+        shutil.copy2(source, out / (destination + '.png'))
 def sim(*args):
     subprocess.run(['xcrun', 'simctl', *map(str, args)], check=True)
 sim('install', udid, app)
@@ -59,4 +74,4 @@ for name, appearance, args in [
     time.sleep(16 if name.startswith('discover') else 12 if name.startswith('home') else 5)
     sim('io', udid, 'screenshot', out / (name + '.png'))
 sim('terminate', udid, 'io.github.louisvuittonty.qibi')
-print('Captured 13 real iOS screenshots: home (favorites, views, collapsed purity), ranking, discovery, filters (light and dark), search and settings; public SFW only, no credentials supplied.')
+print('Captured 19 genuine simulator screenshots: 13 previews plus real feed scroll, sort drag and tab drag before/after pairs. Public SFW only; no credentials.')

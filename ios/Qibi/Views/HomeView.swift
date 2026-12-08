@@ -18,8 +18,8 @@ struct HomeView: View {
     @State private var imageRetryEpoch = 0
     @State private var showsFilters = false
     @State private var showsAccessSettings = false
-    @ScaledMetric(relativeTo: .subheadline) private var sortRailHeight: CGFloat = 48
-    @ScaledMetric(relativeTo: .subheadline) private var purityRailHeight: CGFloat = 46
+    private let sortOptions = FeedKind.allCases
+    private let purityOptions: [PurityFilter] = [.sfw, .sketchyOnly, .nsfw]
 
     private var preferredFilters: SearchFilters {
         SearchFilters(category: WallpaperCategory(rawValue: categoryRaw) ?? .all,
@@ -103,30 +103,11 @@ struct HomeView: View {
     private var homeHeader: some View {
         VStack(spacing: 7) {
             HStack(spacing: 8) {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        QibiGlassControls(spacing: 12) {
-                            HStack(spacing: 4) {
-                                sortChip(.random)
-                                sortChip(.latest)
-                                sortChip(.popular)
-                                rankingMenu.id(FeedKind.toplist.rawValue)
-                                sortChip(.favorites)
-                                sortChip(.views)
-                            }
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(2)
-                        }
-                    }
-                    .frame(height: sortRailHeight)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // Only the vertical feed draws past its viewport. Keep the
-                    // horizontal rail out of the arrow's separate hit region.
-                    .scrollClipDisabled(false)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .accessibilityIdentifier("home.sortMenu")
-                    .onAppear { proxy.scrollTo(kind.rawValue, anchor: .center) }
-                    .onChange(of: kind) { _, value in proxy.scrollTo(value.rawValue, anchor: .center) }
+                HomeSegmentRail(titles: sortOptions.map(\.title),
+                                selection: sortOptions.firstIndex(of: kind),
+                                railID: "home.sortMenu", controlID: "home.sort.segments", label: "壁纸排序") { index in
+                    kind = sortOptions[index]
+                    return true
                 }
                 Button {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
@@ -145,8 +126,16 @@ struct HomeView: View {
                 .accessibilityHint("只控制第二排内容分级的显示，不更改排序或筛选")
                 .accessibilityIdentifier("home.togglePurity")
             }
-            if showsPurity {
-                purityBar.transition(.opacity.combined(with: .move(edge: .top)))
+            if showsPurity || kind == .toplist {
+                HStack(spacing: 8) {
+                    if showsPurity {
+                        purityBar
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                    if kind == .toplist { rankingMenu }
+                    if showsPurity { filterButton }
+                }
             }
         }
         .padding(.horizontal, 10)
@@ -157,35 +146,14 @@ struct HomeView: View {
         .background(Color.clear)
     }
 
-    private func sortChip(_ item: FeedKind) -> some View {
-        let selected = kind == item
-        return Button { kind = item } label: {
-            Text(item.title)
-                .font(.system(.subheadline, design: .default).weight(.semibold))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(selected ? Color.primary : Color.secondary)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 44)
-                .qibiGlass(cornerRadius: 24,
-                           tint: selected ? QibiTheme.accent.opacity(0.20) : nil,
-                           interactive: true)
-        }
-        .buttonStyle(.plain)
-        .id(item.rawValue)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("home.sort.\(item.rawValue)")
-    }
-
     private var rankingMenu: some View {
         Menu {
             Section("排行榜") {
                 ForEach(TopRange.allCases) { item in
                     Button {
                         range = item
-                        kind = .toplist
                     } label: {
-                        if range == item && kind == .toplist {
+                        if range == item {
                             Label(item.title, systemImage: "checkmark")
                         } else { Text(item.title) }
                     }
@@ -193,83 +161,64 @@ struct HomeView: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                VStack(spacing: 1) {
-                    Text("排行榜").lineLimit(1)
-                    if kind == .toplist {
-                        Text(range.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                Image(systemName: "chevron.up.chevron.down").font(.caption2.bold())
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(kind == .toplist ? Color.primary : Color.secondary)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .qibiGlass(cornerRadius: 24,
-                       tint: kind == .toplist ? QibiTheme.accent.opacity(0.20) : nil,
-                       interactive: true)
+            Label(range.title, systemImage: "chevron.up.chevron.down")
+                .labelStyle(.titleAndIcon)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 44)
+                .qibiGlass(cornerRadius: 22, interactive: true)
         }
-        .accessibilityLabel("排行榜，\(range.title)，选择时间范围")
-        .accessibilityIdentifier("home.sort.toplist")
+        .accessibilityLabel("排行榜时段，\(range.title)")
+        .accessibilityIdentifier("home.topRangeMenu")
     }
 
     private var purityBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            QibiGlassControls(spacing: 12) {
-                HStack(spacing: 5) {
-                    purityChip("安全", value: .sfw, sample: "sfw")
-                    purityChip("敏感", value: .sketchyOnly, sample: "sketchy")
-                    purityChip("成人", value: .nsfw, sample: "nsfw")
-                    Button { showsFilters = true } label: {
-                        Image(systemName: "line.3.horizontal.decrease")
-                            .font(.system(size: 20, weight: .medium))
-                            .frame(width: 44, height: 42)
-                            .qibiGlass(cornerRadius: 23, interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("筛选方向、类型及分辨率")
-                    .accessibilityIdentifier("home.filters")
+        let effective = filters.purity
+        let titles = access.snapshot.canAccessSensitive
+            ? ["安全", "敏感", "成人"] : ["安全", "🔒 敏感", "🔒 成人"]
+        return VStack(alignment: .leading, spacing: 3) {
+            HomeSegmentRail(titles: titles,
+                            selection: purityOptions.firstIndex(of: effective),
+                            railID: "home.purityMenu", controlID: "home.purity.segments", label: "内容分级") { index in
+                let value = purityOptions[index]
+                guard !value.requiresSensitiveAccess || access.snapshot.canAccessSensitive else {
+                    showsAccessSettings = true
+                    return false
                 }
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(2)
+                purityRaw = value.rawValue
+                return true
+            }
+            // The native lens selects a single segment. A combination remains in
+            // effect until the user chooses a shortcut or changes it in Filters.
+            if !purityOptions.contains(effective) {
+                Text("当前：\(effective.title)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .qibiGlass(cornerRadius: 12)
+                    .accessibilityIdentifier("home.purity.combination")
             }
         }
-        .frame(height: purityRailHeight)
-        .scrollClipDisabled(false)
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .accessibilityIdentifier("home.purityMenu")
     }
 
-    private func purityChip(_ title: String, value: PurityFilter, sample: String) -> some View {
-        let selected = filters.purity.includes(sample)
-        return Button {
-            if value.requiresSensitiveAccess && !access.snapshot.canAccessSensitive {
-                showsAccessSettings = true
-            } else { purityRaw = value.rawValue }
-        } label: {
-            HStack(spacing: 4) {
-                if value.requiresSensitiveAccess && !access.snapshot.canAccessSensitive {
-                    Image(systemName: "lock.fill").font(.system(size: 9))
-                }
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .foregroundStyle(selected ? Color.primary : Color.secondary)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 42)
-            .qibiGlass(cornerRadius: 23,
-                       tint: selected ? QibiTheme.accent.opacity(0.20) : nil,
-                       interactive: true)
+    private var filterButton: some View {
+        Button { showsFilters = true } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 20, weight: .medium))
+                .frame(width: 44, height: 44)
+                .qibiGlass(cornerRadius: 22, interactive: true)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(title)内容\(selected ? "，已选中" : "")")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("home.purity.\(value.rawValue)")
+        .fixedSize()
+        .accessibilityLabel("筛选方向、类型及分辨率")
+        .accessibilityIdentifier("home.filters")
     }
 
     @ViewBuilder private var notices: some View {

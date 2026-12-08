@@ -81,7 +81,7 @@ def verify(path):
         info = plistlib.loads(archive.read(prefix + "Info.plist"))
         expected = {"CFBundleIdentifier": "io.github.louisvuittonty.qibi", "CFBundleDisplayName": "栖壁",
                     "CFBundleExecutable": "Qibi", "CFBundlePackageType": "APPL",
-                    "CFBundleShortVersionString": "1.3.2", "CFBundleVersion": "7", "MinimumOSVersion": "17.0"}
+                    "CFBundleShortVersionString": "1.3.3", "CFBundleVersion": "8", "MinimumOSVersion": "17.0"}
         for key, value in expected.items():
             require(info.get(key) == value, f"Unexpected {key}: {info.get(key)!r}")
         require(info.get("UIDeviceFamily") == [1, 2], "Expected iPhone and iPad support")

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct FiltersView: View {
     @Environment(\.dismiss) private var dismiss
@@ -9,12 +10,8 @@ struct FiltersView: View {
     @State private var draft: SearchFilters
     @State private var showsAdvanced: Bool
     @State private var showsAccessSettings = false
-    @ScaledMetric(relativeTo: .subheadline) private var directionMinWidth: CGFloat = 96
-    @ScaledMetric(relativeTo: .subheadline) private var directionIconHeight: CGFloat = 46
-    @ScaledMetric(relativeTo: .subheadline) private var directionLabelHeight: CGFloat = 24
     private let apply: (SearchFilters) -> Void
     private let categories: [WallpaperCategory] = [.general, .anime, .people]
-    private let orientations: [AspectRatioFilter] = [.any, .landscape, .portrait]
 
     init(filters: SearchFilters, apply: @escaping (SearchFilters) -> Void) {
         _draft = State(initialValue: filters)
@@ -111,52 +108,9 @@ struct FiltersView: View {
     private var orientationSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionHeading("方向")
-            GeometryReader { geometry in
-                let cellWidth = max(directionMinWidth, (geometry.size.width - 12) / 3)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    QibiGlassControls(spacing: 12) {
-                        HStack(spacing: 4) {
-                            ForEach(orientations) { ratio in
-                                let selected = draft.ratio == ratio
-                                Button { draft.ratio = ratio } label: {
-                                    VStack(spacing: 8) {
-                                        Image(systemName: orientationSymbol(ratio))
-                                            .font(.system(size: 26, weight: .regular))
-                                            .frame(width: cellWidth, height: directionIconHeight)
-                                            .qibiGlass(cornerRadius: 26,
-                                                       tint: selected ? QibiTheme.accent.opacity(0.24) : nil,
-                                                       interactive: true)
-                                            .overlay {
-                                                if selected && opaqueControls {
-                                                    Capsule().strokeBorder(Color.primary, lineWidth: 2)
-                                                }
-                                            }
-                                        Text(orientationTitle(ratio))
-                                            .font(.subheadline.weight(.semibold))
-                                            .frame(width: cellWidth)
-                                            .frame(minHeight: directionLabelHeight)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    .foregroundStyle(.primary)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(orientationTitle(ratio))
-                                .accessibilityAddTraits(selected ? .isSelected : [])
-                                .accessibilityIdentifier("filters.ratio.\(ratio.rawValue)")
-                            }
-                        }
-                        .padding(2)
-                    }
-                }
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("filters.ratio")
-            }
-            .frame(height: directionIconHeight + directionLabelHeight + 20)
+            FilterDirectionRail(selection: $draft.ratio)
 
-            if !orientations.contains(draft.ratio) {
+            if !FilterDirectionRail.options.contains(where: { $0.ratio == draft.ratio }) {
                 Text("已选：\(draft.ratio.title)，可在高级筛选中调整。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -326,26 +280,184 @@ struct FiltersView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func orientationTitle(_ ratio: AspectRatioFilter) -> String {
-        switch ratio {
-        case .landscape: return "横向"
-        case .portrait: return "纵向"
-        default: return "全部"
-        }
-    }
-
-    private func orientationSymbol(_ ratio: AspectRatioFilter) -> String {
-        switch ratio {
-        case .landscape: return "rectangle"
-        case .portrait: return "rectangle.portrait"
-        default: return "ipad.and.iphone"
-        }
-    }
-
     private var purityFooter: String {
         access.snapshot.canAccessSensitive
             ? "内容分级由 Wallhaven 提供。保留所有分级组合偏好；应用后记住选择，不使用账号默认分级。"
             : "敏感内容须验证自己的密钥并主动确认授权。进入设置或验证密钥不会自动开启授权；授权不可用时始终仅展示 SFW。"
+    }
+}
+
+/// The native control owns both the track and its press/drag selection. The captions
+/// are visual labels for its three equally wide segments, not separate AX targets.
+@MainActor
+private struct FilterDirectionRail: UIViewRepresentable {
+    static let options: [(ratio: AspectRatioFilter, title: String, symbol: String)] = [
+        (.any, "全部", "ipad.and.iphone"),
+        (.landscape, "横向", "rectangle"),
+        (.portrait, "纵向", "rectangle.portrait")
+    ]
+
+    @Binding private var selection: AspectRatioFilter
+    @ScaledMetric(relativeTo: .subheadline) private var labelPointSize: CGFloat = 15
+
+    init(selection: Binding<AspectRatioFilter>) { _selection = selection }
+
+    private var labelFont: UIFont { .systemFont(ofSize: labelPointSize, weight: .semibold) }
+
+    func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
+
+    func makeUIView(context: Context) -> RailScrollView {
+        let view = RailScrollView(font: labelFont)
+        view.segments.addTarget(context.coordinator, action: #selector(Coordinator.selectionDidChange(_:)), for: .valueChanged)
+        return view
+    }
+
+    func updateUIView(_ view: RailScrollView, context: Context) {
+        context.coordinator.selection = $selection
+        view.updateLabelFont(labelFont)
+        let index = Self.options.firstIndex { $0.ratio == selection } ?? UISegmentedControl.noSegment
+        if view.segments.selectedSegmentIndex != index {
+            view.segments.selectedSegmentIndex = index
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: RailScrollView, context: Context) -> CGSize? {
+        let font = labelFont
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? RailScrollView.minimumWidth(for: font)
+        return CGSize(width: width, height: RailScrollView.height(for: font))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var selection: Binding<AspectRatioFilter>
+
+        init(selection: Binding<AspectRatioFilter>) { self.selection = selection }
+
+        @objc func selectionDidChange(_ control: UISegmentedControl) {
+            let options = FilterDirectionRail.options
+            let index = control.selectedSegmentIndex
+            guard options.indices.contains(index) else { return }
+            let ratio = options[index].ratio
+            if selection.wrappedValue != ratio { selection.wrappedValue = ratio }
+        }
+    }
+
+    final class RailScrollView: UIScrollView {
+        private static let trackHeight: CGFloat = 44
+        private static let verticalInset: CGFloat = 8
+        private static let horizontalInset: CGFloat = 6
+        private static let captionSpacing: CGFloat = 6
+        let segments: UISegmentedControl
+        private let captions: [UILabel]
+        private let captionsRow: UIStackView
+        private let minimumContentWidth: NSLayoutConstraint
+
+        init(font: UIFont) {
+            let options = FilterDirectionRail.options
+            let configuration = UIImage.SymbolConfiguration(pointSize: 24, weight: .regular)
+            let actions = options.map { option in
+                let image = UIImage(systemName: option.symbol, withConfiguration: configuration)
+                image?.accessibilityLabel = option.title
+                // UIKit draws the action's image in preference to its title.
+                return UIAction(title: option.title, image: image) { _ in }
+            }
+            let control = UISegmentedControl(frame: .zero, actions: actions)
+            let captions = options.map { option in
+                let label = UILabel()
+                label.text = option.title
+                label.font = font
+                label.textColor = .label
+                label.textAlignment = .center
+                return label
+            }
+            let row = UIStackView(arrangedSubviews: captions)
+            let stack = UIStackView(arrangedSubviews: [control, row])
+            segments = control
+            self.captions = captions
+            captionsRow = row
+            minimumContentWidth = stack.widthAnchor.constraint(
+                greaterThanOrEqualToConstant: RailScrollView.minimumStackWidth(for: font)
+            )
+            super.init(frame: .zero)
+
+            accessibilityIdentifier = "filters.ratio"
+            contentInsetAdjustmentBehavior = .never
+            canCancelContentTouches = true
+            showsVerticalScrollIndicator = false
+            isDirectionalLockEnabled = true
+            segments.accessibilityIdentifier = "filters.ratio.segments"
+            segments.apportionsSegmentWidthsByContent = false
+            row.distribution = .fillEqually
+            row.accessibilityElementsHidden = true
+            row.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapCaption(_:))))
+            stack.axis = .vertical
+            stack.spacing = Self.captionSpacing
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(stack)
+
+            let fitViewport = stack.widthAnchor.constraint(equalTo: frameLayoutGuide.widthAnchor, constant: -2 * Self.horizontalInset)
+            fitViewport.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: contentLayoutGuide.leadingAnchor, constant: Self.horizontalInset),
+                stack.trailingAnchor.constraint(equalTo: contentLayoutGuide.trailingAnchor, constant: -Self.horizontalInset),
+                stack.topAnchor.constraint(equalTo: contentLayoutGuide.topAnchor, constant: Self.verticalInset),
+                stack.bottomAnchor.constraint(equalTo: contentLayoutGuide.bottomAnchor, constant: -Self.verticalInset),
+                contentLayoutGuide.heightAnchor.constraint(equalTo: frameLayoutGuide.heightAnchor),
+                control.heightAnchor.constraint(equalToConstant: Self.trackHeight),
+                fitViewport, minimumContentWidth
+            ])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        static func minimumWidth(for font: UIFont) -> CGFloat { minimumStackWidth(for: font) + 2 * horizontalInset }
+
+        static func height(for font: UIFont) -> CGFloat {
+            let labelHeight = max(font.lineHeight, captionBounds(for: font).height)
+            return trackHeight + captionSpacing + ceil(labelHeight) + 4 + 2 * verticalInset
+        }
+
+        private static func minimumStackWidth(for font: UIFont) -> CGFloat {
+            let cellWidth = max(96, ceil(captionBounds(for: font).width) + 24)
+            return cellWidth * CGFloat(FilterDirectionRail.options.count)
+        }
+
+        private static func captionBounds(for font: UIFont) -> CGSize {
+            FilterDirectionRail.options.reduce(.zero) { bounds, option in
+                let size = (option.title as NSString).size(withAttributes: [.font: font])
+                return CGSize(width: max(bounds.width, size.width), height: max(bounds.height, size.height))
+            }
+        }
+
+        func updateLabelFont(_ font: UIFont) {
+            guard captions.first?.font != font else { return }
+            captions.forEach { $0.font = font }
+            minimumContentWidth.constant = Self.minimumStackWidth(for: font)
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let overflows = minimumContentWidth.constant + 2 * Self.horizontalInset > bounds.width + 0.5
+            // No competing horizontal pan when all segments fit.
+            if panGestureRecognizer.isEnabled != overflows { panGestureRecognizer.isEnabled = overflows }
+            delaysContentTouches = overflows
+        }
+
+        override func touchesShouldCancel(in view: UIView) -> Bool {
+            // With overflow, allow a quick scroll or a swipe on the captions, but
+            // don't take over a press already being tracked by the native control.
+            if view === segments || view.isDescendant(of: segments) { return false }
+            return super.touchesShouldCancel(in: view)
+        }
+
+        @objc private func tapCaption(_ gesture: UITapGestureRecognizer) {
+            let point = gesture.location(in: captionsRow)
+            guard let index = captions.firstIndex(where: { $0.frame.contains(point) }),
+                  index != segments.selectedSegmentIndex else { return }
+            segments.selectedSegmentIndex = index
+            segments.sendActions(for: .valueChanged)
+        }
     }
 }
 

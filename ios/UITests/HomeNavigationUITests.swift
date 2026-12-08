@@ -2,8 +2,8 @@ import XCTest
 
 /// Real app UI only: no fixtures, credentials or glass-pixel assertions.
 /// The pinned-rail case requires public SFW cards to verify actual feed motion.
-/// Add this file to an iOS UI-testing target whose Target Application is Qibi.
-/// Run serially on a clean simulator; the persistence case intentionally shares app defaults.
+/// Run serially on a clean iOS 26 iPhone simulator for both native drag regressions.
+/// The test target launches Qibi; the persistence case intentionally uses real app defaults.
 @MainActor
 final class HomeNavigationUITests: XCTestCase {
     private enum Expansion: String {
@@ -11,7 +11,8 @@ final class HomeNavigationUITests: XCTestCase {
         var opposite: Self { self == .expanded ? .collapsed : .expanded }
     }
     private enum UIStateError: Error { case unavailable }
-    private let sorts = ["random", "latest", "popular", "toplist", "favorites", "views"]
+    private let sortTitles = ["随机", "最新", "热门", "排行榜", "收藏最多", "浏览最多"]
+    private let directionTitles = ["全部", "横向", "纵向"]
     private let tabLabels = ["首页", "发现", "收藏", "设置"]
     private let defaultWaitTimeout: TimeInterval = 30
     private let hittableWaitTimeout: TimeInterval = 60
@@ -21,22 +22,24 @@ final class HomeNavigationUITests: XCTestCase {
         let app = try launchHome()
         let original = try expansion(in: app)
         defer { restoreExpansion(original, in: app); app.terminate() }
-        let selectedBefore = selectedSorts(in: app)
+        let sortControl = try requireSegmentedControl("home.sort.segments", in: app)
+        let selectedBefore = try selectedSort(in: sortControl)
 
         // Exercise both directions, regardless of the persisted initial value.
         for expected in [original.opposite, original] {
             try tap(button("home.togglePurity", in: app))
             try expectExpansion(expected, in: app)
-            XCTAssertEqual(selectedSorts(in: app), selectedBefore,
+            XCTAssertEqual(try selectedSort(in: sortControl), selectedBefore,
                            "The arrow must not change the first-row sort selection.")
-            XCTAssertFalse(button("home.sortOptions", in: app).exists,
+            XCTAssertFalse(identified("home.sortOptions", in: app).exists,
                            "The obsolete sorting Menu must be removed.")
             let obsoleteMenu = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label IN %@", ["显示顺序", "升序", "降序", "改为升序", "改为降序"])
             ).firstMatch
             XCTAssertFalse(obsoleteMenu.exists, "Toggling the second row must not open a sort menu.")
-            XCTAssertFalse(button("home.topRange.1w", in: app).exists)
-            try requireHittable(button("navigation.search", in: app))
+            XCTAssertFalse(identified("home.topRange.1w", in: app).exists)
+            try requireHittable(searchButton(in: app), named: "bottom search entry")
+            if expected == .expanded { try verifyLockedPurityRequiresAuthorization(in: app) }
         }
     }
 
@@ -56,34 +59,41 @@ final class HomeNavigationUITests: XCTestCase {
         }
         try tap(button("home.filters", in: app))
 
-        let rail = app.scrollViews["filters.ratio"]
-        try requireHittable(rail)
-        let options = ["any", "landscape", "portrait"].map {
-            button("filters.ratio.\($0)", in: app)
-        }
-        for option in options { try requireExists(option) }
-        let selectedBefore = options.first(where: \.isSelected)?.identifier
-        let custom = app.staticTexts["filters.ratio.custom"]
-        let customBefore = custom.exists ? custom.label : nil
-        XCTAssertTrue(selectedBefore != nil || customBefore != nil,
-                      "The stored ratio must have a shortcut or advanced-ratio description.")
+        let rail = try requireScrollRail("filters.ratio", in: app)
+        let control = try requireSegmentedControl("filters.ratio.segments", in: app)
+        let options = try directionOptions(in: control)
+        let custom = identified("filters.ratio.custom", in: app)
+        var initialSelection: [String] = []
+        var customBefore: String?
+        guard wait("The stored ratio must expose one selected segment or a custom-ratio description", {
+            initialSelection = self.selectedTitles(in: options)
+            customBefore = custom.exists ? custom.label : nil
+            return (initialSelection.count == 1 && customBefore == nil)
+                || (initialSelection.isEmpty && customBefore != nil)
+        }) else { throw UIStateError.unavailable }
 
         rail.swipeLeft()
         rail.swipeRight()
-        guard let changedDraft = options.first(where: { !$0.isSelected }) else {
+        guard let changedDraft = options.first(where: { !initialSelection.contains($0.title) }) else {
             XCTFail("A different draft direction must be available.")
             throw UIStateError.unavailable
         }
-        try tap(changedDraft)
-        try tap(button("filters.cancel", in: app))
-        try tap(button("home.filters", in: app))
-        let reopened = ["any", "landscape", "portrait"].map {
-            button("filters.ratio.\($0)", in: app)
+        try tap(try reveal(changedDraft.element, in: rail, named: changedDraft.title),
+                named: "direction \(changedDraft.title)")
+        guard wait("The draft must switch to \(changedDraft.title) before cancellation", {
+            self.selectedTitles(in: options) == [changedDraft.title] && !custom.exists
+        }) else { throw UIStateError.unavailable }
+
+        let cancel = button("filters.cancel", in: app)
+        try tap(cancel, named: "cancel filter draft")
+        guard wait("Cancel must close the filter sheet", { !cancel.exists }) else {
+            throw UIStateError.unavailable
         }
-        XCTAssertEqual(reopened.first(where: \.isSelected)?.identifier, selectedBefore,
-                       "Horizontal navigation and cancel must not apply the draft.")
-        let reopenedCustom = app.staticTexts["filters.ratio.custom"]
-        XCTAssertEqual(reopenedCustom.exists ? reopenedCustom.label : nil, customBefore)
+        try tap(button("home.filters", in: app))
+        let reopened = try directionOptions(in: requireSegmentedControl("filters.ratio.segments", in: app))
+        guard wait("Reopening after cancel must restore the stored ratio, not the draft", {
+            self.selectedTitles(in: reopened) == initialSelection && (custom.exists ? custom.label : nil) == customBefore
+        }) else { throw UIStateError.unavailable }
     }
 
     func testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls() throws {
@@ -95,14 +105,11 @@ final class HomeNavigationUITests: XCTestCase {
             try expectExpansion(.expanded, in: app)
         }
 
-        let feed = app.scrollViews["home.wallpaperScroll"]
-        let sortRail = app.scrollViews["home.sortMenu"]
-        let purityRail = app.scrollViews["home.purityMenu"]
+        let feed = try requireScrollRail("home.wallpaperScroll", in: app)
+        let sortRail = try requireScrollRail("home.sortMenu", in: app)
+        let purityRail = try requireScrollRail("home.purityMenu", in: app)
         let arrow = button("home.togglePurity", in: app)
-        try requireHittable(feed)
-        try requireHittable(sortRail)
-        try requireHittable(purityRail)
-        try requireHittable(arrow)
+        try requireHittable(arrow, named: "home.togglePurity")
 
         let cards = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "wallpaper.")
@@ -139,51 +146,83 @@ final class HomeNavigationUITests: XCTestCase {
     func testHorizontalMenuHasSixEntriesAndSelectsFavoritesAndViews() throws {
         let app = try launchHome()
         defer { app.terminate() }
-        let strip = try sortStrip(in: app)
+        let strip = try requireScrollRail("home.sortMenu", in: app)
+        let control = try requireSegmentedControl("home.sort.segments", in: app)
         strip.swipeRight()
         strip.swipeRight()
 
-        // These are real horizontal gestures in the strip, never vertical feed swipes.
-        for sort in sorts {
-            _ = try revealSort(sort, in: app, strip: strip)
+        // Visit all six real AX segments using the horizontal strip, never the vertical feed.
+        for title in sortTitles {
+            _ = try reveal(segment(title, in: control), in: strip, named: "sort \(title)")
         }
-        for (sort, title) in [("favorites", "收藏最多"), ("views", "浏览最多")] {
-            let chip = try revealSort(sort, in: app, strip: strip)
-            try tap(chip)
-            guard wait("\(sort) must expose the selected accessibility trait", {
-                chip.isSelected
-            }) else { throw UIStateError.unavailable }
-            let label = chip.label
-            XCTAssertTrue(label.contains(title), "Unexpected label: \(label)")
+        for title in ["收藏最多", "浏览最多"] {
+            let option = try reveal(segment(title, in: control), in: strip, named: "sort \(title)")
+            try tap(option, named: "sort \(title)")
+            try requireSelected(option, named: "sort \(title)")
         }
 
-        // The existing ranking entry still opens its real time-range menu.
-        try tap(try revealSort("toplist", in: app, strip: strip))
-        let week = button("home.topRange.1w", in: app)
-        try tap(week)
+        let rangeMenu = identified("home.topRangeMenu", in: app)
+        XCTAssertFalse(rangeMenu.exists, "The range menu belongs only to the ranking sort.")
+        let ranking = try reveal(segment("排行榜", in: control), in: strip, named: "sort 排行榜")
+        try tap(ranking, named: "sort 排行榜")
+        try requireSelected(ranking, named: "sort 排行榜")
+        XCTAssertFalse(identified("home.topRange.1w", in: app).exists,
+                       "Selecting the ranking segment must not itself open the range menu.")
+        try tap(rangeMenu, named: "separate ranking range menu home.topRangeMenu")
+        let week = identified("home.topRange.1w", in: app)
+        try tap(week, named: "ranking range home.topRange.1w")
+        guard wait("Choosing a ranking period must close the menu and leave 排行榜 selected", {
+            !week.exists && ranking.exists && ranking.isSelected
+        }) else { throw UIStateError.unavailable }
         try requireHittable(button("home.togglePurity", in: app))
+    }
+
+    func testNativeSortLensDragsToAdjacentSegment() throws {
+        let app = try launchHome()
+        defer { app.terminate() }
+        let strip = try requireScrollRail("home.sortMenu", in: app)
+        let control = try requireSegmentedControl("home.sort.segments", in: app)
+        let source = try selectLeadingSortForDrag(in: control, strip: strip)
+        let destination = segment("最新", in: control)
+        try requireHittable(source, named: "selected sort 随机")
+        try requireHittable(destination, named: "adjacent sort 最新")
+        let points = try horizontalDragPoints(from: source, to: destination, within: strip)
+        try requireDragStart(source, destination, named: "随机 → 最新")
+
+        attachScreenshot("home-sort-drag-before", in: app)
+        defer { attachScreenshot("home-sort-drag-after", in: app) }
+        dragLens(from: points.start, to: points.end)
+        try requireDragSelectionChanged(from: source, to: destination, named: "随机 → 最新")
+    }
+
+    func testNativeTabLensDragsToAdjacentDestination() throws {
+        let app = try launchHome()
+        defer { app.terminate() }
+        // This case specifically tests the iOS 26 native bar: no legacy AX fallback.
+        let source = nativeTab(0, in: app)
+        let destination = nativeTab(1, in: app)
+        try requireHittable(source, named: "native 首页 tab")
+        try requireHittable(destination, named: "native 发现 tab")
+        let points = try horizontalDragPoints(from: source, to: destination)
+        try requireDragStart(source, destination, named: "首页 → 发现")
+
+        attachScreenshot("navigation-drag-before", in: app)
+        defer { attachScreenshot("navigation-drag-after", in: app) }
+        dragLens(from: points.start, to: points.end)
+        try requireDragSelectionChanged(from: source, to: destination, named: "首页 → 发现")
+        try requireRoot(1, in: app)
     }
 
     func testDockSwitchesBetweenAllFourRootDestinations() throws {
         let app = try launchHome()
         defer { app.terminate() }
-        try requireHittable(app.scrollViews["navigation.menuRail"])
+        if #unavailable(iOS 26.0) {
+            try requireHittable(app.scrollViews["navigation.menuRail"], named: "legacy dock rail")
+        }
         for index in [1, 2, 3, 0] {
             try selectTab(index, in: app)
-            switch index {
-            case 1:
-                try requireExists(app.descendants(matching: .any)
-                    .matching(identifier: "discover.section.space").firstMatch)
-            case 2:
-                try requireExists(app.descendants(matching: .any)
-                    .matching(identifier: "favorites.screen").firstMatch)
-            case 3:
-                try requireExists(app.descendants(matching: .any)
-                    .matching(identifier: "settings.appearance").firstMatch)
-            default:
-                try requireHittable(button("home.togglePurity", in: app))
-            }
-            try requireHittable(button("navigation.search", in: app))
+            try requireRoot(index, in: app)
+            try requireHittable(searchButton(in: app), named: "bottom search entry")
         }
     }
 
@@ -192,18 +231,21 @@ final class HomeNavigationUITests: XCTestCase {
         defer { app.terminate() }
         for index in 0...3 {
             try selectTab(index, in: app)
-            try tap(button("navigation.search", in: app))
+            let search = searchButton(in: app)
+            try tap(search, named: "bottom search entry")
             let field = app.textFields.matching(identifier: "search.field").firstMatch
-            try requireHittable(field)
+            try requireHittable(field, named: "search field search.field")
             let searchBar = app.navigationBars["搜索"]
-            try requireExists(searchBar)
+            try requireExists(searchBar, named: "搜索 navigation bar")
             // WallpaperSearchView's confirmation toolbar currently has no ID.
             // Scope its public Chinese title to the search navigation bar instead.
-            try tap(searchBar.buttons["完成"])
-            guard wait("Search sheet must dismiss without changing the selected tab", {
-                !field.exists && self.button("navigation.tab.\(index)", in: app).isSelected
-                    && self.button("navigation.search", in: app).isHittable
+            try tap(searchBar.buttons["完成"], named: "search confirmation 完成")
+            let originalTab = tab(index, in: app)
+            guard wait("Search must dismiss and restore the \(tabLabels[index]) tab", {
+                !field.exists && originalTab.exists && originalTab.isSelected
             }) else { throw UIStateError.unavailable }
+            try requireRoot(index, in: app)
+            try requireHittable(search, named: "bottom search entry after dismissal")
         }
     }
 
@@ -240,11 +282,47 @@ final class HomeNavigationUITests: XCTestCase {
         app.buttons.matching(identifier: identifier).firstMatch
     }
 
-    private func selectedSorts(in app: XCUIApplication) -> [String] {
-        sorts.filter {
-            let chip = button("home.sort.\($0)", in: app)
-            return chip.exists && chip.isSelected
+    private func identified(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
+    }
+
+    private func requireSegmentedControl(_ identifier: String, in app: XCUIApplication) throws -> XCUIElement {
+        let native = app.segmentedControls.matching(identifier: identifier).firstMatch
+        // SwiftUI can put the identifier on an AX container around the native picker.
+        let control = native.exists ? native : identified(identifier, in: app)
+        try requireExists(control, named: "segmented control \(identifier)")
+        return control
+    }
+
+    private func segment(_ title: String, in control: XCUIElement, adorned: Bool = false) -> XCUIElement {
+        let label = adorned
+            ? NSPredicate(format: "label CONTAINS %@ OR identifier == %@", title, title)
+            : NSPredicate(format: "label == %@ OR identifier == %@", title, title)
+        let button = control.buttons.matching(label).firstMatch
+        return button.exists ? button : control.descendants(matching: .any).matching(label).firstMatch
+    }
+
+    private func selectedSort(in control: XCUIElement) throws -> String {
+        let selected = control.descendants(matching: .any).matching(
+            NSPredicate(format: "selected == YES AND label IN %@", sortTitles)
+        )
+        guard wait("Exactly one of the six sort segments must expose the selected AX trait", {
+            selected.count == 1
+        }) else { throw UIStateError.unavailable }
+        return selected.firstMatch.label
+    }
+
+    private func directionOptions(in control: XCUIElement) throws -> [(title: String, element: XCUIElement)] {
+        try directionTitles.map { title in
+            let option = segment(title, in: control)
+            try requireExists(option, named: "direction segment \(title)")
+            return (title: title, element: option)
         }
+    }
+
+    private func selectedTitles(in options: [(title: String, element: XCUIElement)]) -> [String] {
+        options.filter { $0.element.isSelected }.map { $0.title }
     }
 
     private func expansion(in app: XCUIApplication) throws -> Expansion {
@@ -263,21 +341,51 @@ final class HomeNavigationUITests: XCTestCase {
 
     private func expectExpansion(_ expected: Expansion, in app: XCUIApplication) throws {
         let toggle = button("home.togglePurity", in: app)
-        let safe = button("home.purity.sfw", in: app)
         let filters = button("home.filters", in: app)
         guard wait("Toggle value must match \(expected.rawValue)", {
             toggle.value as? String == expected.rawValue
         }) else { throw UIStateError.unavailable }
         if expected == .expanded {
-            try requireHittable(safe)
-            try requireHittable(filters)
-            XCTAssertTrue(safe.isSelected, "Acceptance stays on the public SFW UI preference.")
+            let control = try requireSegmentedControl("home.purity.segments", in: app)
+            let safe = segment("安全", in: control, adorned: true)
+            try requireHittable(safe, named: "安全 purity segment")
+            try requireHittable(filters, named: "home.filters")
+            try requireSelected(safe, named: "public SFW purity segment 安全")
         } else {
-            guard wait("Collapsed SFW chip must be absent", { !safe.exists }),
+            let purity = identified("home.purity.segments", in: app)
+            guard wait("Collapsed purity control must be absent", { !purity.exists }),
                   wait("Collapsed filter button must be absent", { !filters.exists }) else {
                 throw UIStateError.unavailable
             }
         }
+    }
+
+    private func verifyLockedPurityRequiresAuthorization(in app: XCUIApplication) throws {
+        // The CI simulator is clean, so a locked choice must route to settings,
+        // never select restricted content. Do not enter or save a key.
+        let rail = try requireScrollRail("home.purityMenu", in: app)
+        let control = try requireSegmentedControl("home.purity.segments", in: app)
+        let sensitive = segment("敏感", in: control, adorned: true)
+        try requireExists(segment("成人", in: control, adorned: true), named: "成人 purity segment")
+        let done = app.navigationBars["API key 与内容"].buttons["完成"]
+        var dismissed = false
+        defer {
+            // Dismiss the sheet on failures too, so the enclosing test can restore expansion.
+            if !dismissed && done.exists && done.isHittable { done.tap() }
+        }
+        try tap(try reveal(sensitive, in: rail, named: "locked purity segment 敏感"),
+                named: "locked purity segment 敏感")
+        let keyField = app.secureTextFields.matching(identifier: "apiKey.input").firstMatch
+        try requireExists(keyField, named: "authorization key field apiKey.input")
+        let validate = button("apiKey.validate", in: app)
+        try requireExists(validate, named: "key validation button apiKey.validate")
+        XCTAssertFalse(validate.isEnabled, "A clean simulator must have no saved key to validate.")
+        try tap(done, named: "close authorization settings")
+        guard wait("Authorization sheet must close without unlocking 敏感", {
+            !keyField.exists && sensitive.exists && !sensitive.isSelected
+        }) else { throw UIStateError.unavailable }
+        dismissed = true
+        try expectExpansion(.expanded, in: app)
     }
 
     private func restoreExpansion(_ original: Expansion, in app: XCUIApplication) {
@@ -292,54 +400,145 @@ final class HomeNavigationUITests: XCTestCase {
         }
     }
 
+    private func nativeTab(_ index: Int, in app: XCUIApplication) -> XCUIElement {
+        app.tabBars.buttons.matching(NSPredicate(format: "label == %@", tabLabels[index])).firstMatch
+    }
+
+    private func tab(_ index: Int, in app: XCUIApplication) -> XCUIElement {
+        if #available(iOS 26.0, *) { return nativeTab(index, in: app) }
+        return button("navigation.tab.\(index)", in: app)
+    }
+
+    private func searchButton(in app: XCUIApplication) -> XCUIElement {
+        if #available(iOS 26.0, *) {
+            // Tab(role: .search) can use the simulator's system locale rather than the app's.
+            let native = app.tabBars.buttons.matching(
+                NSPredicate(format: "label IN %@ OR identifier == %@", ["搜索", "搜索壁纸", "Search"], "navigation.search")
+            ).firstMatch
+            if native.exists { return native }
+        }
+        // The native search role can also expose a separate sibling button with this ID.
+        return button("navigation.search", in: app)
+    }
+
     private func selectTab(_ index: Int, in app: XCUIApplication) throws {
-        try tap(button("navigation.tab.\(index)", in: app))
-        guard wait("Dock must select \(tabLabels[index])", {
-            let tab = self.button("navigation.tab.\(index)", in: app)
-            return tab.exists && tab.isHittable && tab.isSelected
+        let destination = tab(index, in: app)
+        try tap(destination, named: "dock tab \(tabLabels[index])")
+        try requireSelected(destination, named: "dock tab \(tabLabels[index])")
+        XCTAssertEqual(destination.label, tabLabels[index])
+    }
+
+    private func requireRoot(_ index: Int, in app: XCUIApplication) throws {
+        switch index {
+        case 1:
+            try requireExists(identified("discover.section.space", in: app), named: "发现 root section")
+        case 2:
+            try requireExists(identified("favorites.screen", in: app), named: "收藏 root screen")
+        case 3:
+            try requireExists(identified("settings.appearance", in: app), named: "设置 root appearance section")
+        default:
+            try requireHittable(button("home.togglePurity", in: app), named: "首页 root purity toggle")
+        }
+    }
+
+    private func requireScrollRail(_ identifier: String, in app: XCUIApplication) throws -> XCUIElement {
+        let scrollView = app.scrollViews.matching(identifier: identifier).firstMatch
+        let rail = scrollView.exists ? scrollView : identified(identifier, in: app)
+        try requireHittable(rail, named: "scroll rail \(identifier)")
+        return rail
+    }
+
+    private func reveal(_ option: XCUIElement, in strip: XCUIElement, named name: String,
+                        towardTrailingFirst: Bool = true) throws -> XCUIElement {
+        for trailing in [towardTrailingFirst, !towardTrailingFirst] {
+            for _ in 0..<4 {
+                if option.exists && option.isHittable { return option }
+                if trailing { strip.swipeLeft() } else { strip.swipeRight() }
+            }
+        }
+        try requireHittable(option, named: name)
+        return option
+    }
+
+    private func selectLeadingSortForDrag(in control: XCUIElement, strip: XCUIElement) throws -> XCUIElement {
+        let source = try reveal(segment("随机", in: control), in: strip, named: "sort 随机",
+                                towardTrailingFirst: false)
+        // Setup only: normalize persisted sorting so both neighboring segments
+        // fit simultaneously. No tap is used to select 最新 in the drag case.
+        if !source.isSelected { try tap(source, named: "drag setup 随机") }
+        try requireSelected(source, named: "drag setup 随机")
+        return source
+    }
+
+    private func horizontalDragPoints(from source: XCUIElement, to destination: XCUIElement,
+                                      within rail: XCUIElement? = nil) throws -> (start: XCUICoordinate, end: XCUICoordinate) {
+        let first = source.frame
+        let second = destination.frame
+        let startCenter = CGPoint(x: first.midX, y: first.midY)
+        let endCenter = CGPoint(x: second.midX, y: second.midY)
+        let railFrame = rail?.frame
+        guard !first.isEmpty, !second.isEmpty, first.midX < second.midX,
+              abs(first.midY - second.midY) < min(first.height, second.height) / 2,
+              railFrame.map({ $0.contains(startCenter) && $0.contains(endCenter) }) ?? true else {
+            let message = "Drag requires two leading-to-trailing AX centers on one visible row. "
+                + "Source: \(first); destination: \(second); rail: \(String(describing: railFrame))"
+            attachFailureDiagnostics(message)
+            XCTFail(message)
+            throw UIStateError.unavailable
+        }
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        return (source.coordinate(withNormalizedOffset: center), destination.coordinate(withNormalizedOffset: center))
+    }
+
+    private func requireDragStart(_ source: XCUIElement, _ destination: XCUIElement, named name: String) throws {
+        guard wait("Drag \(name) must start with only the source selected", {
+            source.exists && destination.exists && source.isSelected && !destination.isSelected
         }) else { throw UIStateError.unavailable }
-        XCTAssertEqual(button("navigation.tab.\(index)", in: app).label, tabLabels[index])
     }
 
-    private func sortStrip(in app: XCUIApplication) throws -> XCUIElement {
-        let strip = app.scrollViews.matching(identifier: "home.sortMenu").firstMatch
-        try requireHittable(strip)
-        return strip
+    private func dragLens(from start: XCUICoordinate, to end: XCUICoordinate) {
+        // One uninterrupted hold, slow horizontal move and release; no endpoint tap.
+        start.press(forDuration: 0.45, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.20)
     }
 
-    private func revealSort(_ sort: String, in app: XCUIApplication,
-                            strip: XCUIElement) throws -> XCUIElement {
-        let chip = button("home.sort.\(sort)", in: app)
-        for _ in 0..<4 {
-            if chip.exists && chip.isHittable { return chip }
-            strip.swipeLeft()
-        }
-        for _ in 0..<4 {
-            if chip.exists && chip.isHittable { return chip }
-            strip.swipeRight()
-        }
-        try requireHittable(chip)
-        return chip
+    private func requireDragSelectionChanged(from source: XCUIElement, to destination: XCUIElement,
+                                             named name: String) throws {
+        guard wait("After releasing drag \(name), destination must be selected and source deselected", {
+            source.exists && destination.exists && !source.isSelected && destination.isSelected
+        }) else { throw UIStateError.unavailable }
     }
 
-    private func tap(_ element: XCUIElement) throws {
-        try requireHittable(element)
+    private func attachScreenshot(_ name: String, in app: XCUIApplication) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
+    private func tap(_ element: XCUIElement, named name: String = "required UI element") throws {
+        try requireHittable(element, named: name)
         element.tap()
     }
 
-    private func requireExists(_ element: XCUIElement) throws {
-        guard wait("Required UI element must become accessible (existence phase)", {
+    private func requireExists(_ element: XCUIElement, named name: String = "required UI element") throws {
+        guard wait("\(name) must become accessible (existence phase)", {
             element.exists
         }) else { throw UIStateError.unavailable }
     }
 
-    private func requireHittable(_ element: XCUIElement) throws {
+    private func requireHittable(_ element: XCUIElement, named name: String = "required UI element") throws {
         // AX existence can take 3–6s on the Intel runner. Give each remote
         // property its own budget; existence is not evidence of hittability.
-        try requireExists(element)
-        guard wait("Required UI element must become hittable (hittability phase)", {
+        try requireExists(element, named: name)
+        guard wait("\(name) must become hittable (hittability phase)", {
             element.isHittable
         }, timeout: hittableWaitTimeout) else { throw UIStateError.unavailable }
+    }
+
+    private func requireSelected(_ element: XCUIElement, named name: String) throws {
+        guard wait("\(name) must expose the selected accessibility trait", {
+            element.exists && element.isSelected
+        }) else { throw UIStateError.unavailable }
     }
 
     @discardableResult
