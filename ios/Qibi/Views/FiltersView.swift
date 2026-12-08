@@ -54,6 +54,7 @@ struct FiltersView: View {
             .background {
                 if opaqueControls { QibiTheme.canvas }
             }
+            .modifier(FilterNavigationBackground(opaque: opaqueControls))
             .toolbar(.hidden, for: .navigationBar)
         }
         .tint(.blue)
@@ -138,7 +139,6 @@ struct FiltersView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityElement(children: .ignore)
                                 .accessibilityLabel(orientationTitle(ratio))
                                 .accessibilityAddTraits(selected ? .isSelected : [])
                                 .accessibilityIdentifier("filters.ratio.\(ratio.rawValue)")
@@ -346,5 +346,19 @@ struct FiltersView: View {
         access.snapshot.canAccessSensitive
             ? "内容分级由 Wallhaven 提供。保留所有分级组合偏好；应用后记住选择，不使用账号默认分级。"
             : "敏感内容须验证自己的密钥并主动确认授权。进入设置或验证密钥不会自动开启授权；授权不可用时始终仅展示 SFW。"
+    }
+}
+
+/// Let the sheet's material sample the underlying wallpaper, not an opaque
+/// NavigationStack canvas. The placement is available from iOS 18 onward.
+private struct FilterNavigationBackground: ViewModifier {
+    let opaque: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.containerBackground(opaque ? QibiTheme.canvas : Color.clear, for: .navigation)
+        } else {
+            content
+        }
     }
 }

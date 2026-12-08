@@ -2,6 +2,7 @@
 """Capture actual, credential-free simulator UI after XCTest on the macOS runner."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -14,6 +15,21 @@ udid = selection['udid']
 app = ROOT / 'build/simulator/Build/Products/Debug-iphonesimulator/Qibi.app'
 out = ROOT / 'logs/screenshots'
 out.mkdir(parents=True, exist_ok=True)
+# Match the actual xcresulttool manifest, not file ordering or a preview flag.
+attachments = ROOT / 'logs/ui-test-attachments'
+manifest = json.loads((attachments / 'manifest.json').read_text())
+for label, destination in [('home-before-scroll-glass-rails', 'home-before-scroll-ui'),
+                           ('home-scrolled-glass-rails', 'home-scrolled-ui')]:
+    matches = [a for test in manifest
+               if 'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls' in test['testIdentifier']
+               for a in test['attachments']
+               if a.get('suggestedHumanReadableName', '').startswith(label + '_')]
+    if len(matches) != 1:
+        raise SystemExit(f'Expected one genuine {label} attachment, found {len(matches)}')
+    source = (attachments / matches[0]['exportedFileName']).resolve()
+    if source.parent != attachments.resolve() or not source.is_file():
+        raise SystemExit(f'Missing or invalid attachment path for {label}')
+    shutil.copy2(source, out / (destination + '.png'))
 def sim(*args):
     subprocess.run(['xcrun', 'simctl', *map(str, args)], check=True)
 sim('install', udid, app)

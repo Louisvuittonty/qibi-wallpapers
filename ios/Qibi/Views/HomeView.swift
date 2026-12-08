@@ -63,7 +63,6 @@ struct HomeView: View {
             }
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .scrollClipDisabled()
-            .accessibilityIdentifier("home.wallpaperScroll")
             .onChange(of: requestID) { _, _ in scroll.scrollTo("home.top", anchor: .top) }
             .refreshable {
                 imageRetryEpoch &+= 1
@@ -98,7 +97,7 @@ struct HomeView: View {
             if args.contains("--qibi-preview-filters") { showsFilters = true }
             #endif
         }
-        .accessibilityIdentifier("home.screen")
+        .accessibilityIdentifier("home.wallpaperScroll")
     }
 
     private var homeHeader: some View {
