@@ -18,27 +18,35 @@ import re
 import shutil
 import signal
 import subprocess
+import time
 import sys
 import uuid
 
-# batch watchdog (seconds), maximum per XCTest case (whole minutes), methods.
-# Settings last: its AX snapshot blocked the previous runner for 1665s.
+# Whole-process watchdog includes runner cold start; per-case limits bound AX work.
+UI = 'QibiUITests/HomeNavigationUITests/'
 GROUPS = {
-    'unit': (390, 120, ()),
-    'home': (720, 240, ('testHomeSortRailAndRankingRange', 'testHomePurityToggleAndPersistence',
-                        'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue',
-                        'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls')),
-    'search': (450, 240, ('testNativeSearchResultsAndRemovableHistory',)),
-    'detail': (450, 240, ('testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed',)),
-    'navigation': (390, 210, ('testNativeTabLensAndDiscoveryCollection',)),
-    'authorization': (285, 150, ('testLockedPurityRequiresAuthorization',)),
-    'settings': (270, 150, ('testSettingsTabShowsAppearanceAndReturnsHome',)),
+    'unit': (420, 120, ('QibiTests',)),
+    # Preserve the focused model entry point, but NEVER route a unit selector to UITests.
+    # RankingTests includes all seven masks/transitions; no credentials or image network.
+    'purity-model': (240, 120, ('QibiTests/RankingTests', 'QibiTests/AccessStoreTests')),
+    'home-scroll': (420, 180, (UI + 'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls',)),
+    'filters': (480, 240, (UI + 'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue',)),
+    'purity-ui': (480, 240, (UI + 'testLockedPurityRequiresAuthorization',)),
+    'collection-purity': (480, 240, (UI + 'testCollectionLockedPurityRequiresOriginalKeySettings',)),
+    'home-controls': (600, 180, (UI + 'testHomeSortRailAndRankingRange', UI + 'testHomePurityToggleAndPersistence')),
+    'search': (450, 210, (UI + 'testNativeSearchResultsAndRemovableHistory',)),
+    'detail': (480, 240, (UI + 'testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed',)),
+    'navigation': (420, 180, (UI + 'testNativeTabLensAndDiscoveryCollection',)),
+    'settings': (360, 150, (UI + 'testSettingsTabShowsAppearanceAndReturnsHome',)),
 }
+# Authorization remains an alias for existing local callers, not a duplicate in all.
+GROUPS['authorization'] = GROUPS['purity-ui']
+VISUAL = {'home-scroll', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
 args = sys.argv[1:] or ['all']
 previews = args == ['all', '--previews']
 if not previews and args != ['all'] and (any(x not in GROUPS for x in args) or len(set(args)) != len(args)):
     raise SystemExit('Usage: bash scripts/test_simulator.sh [all [--previews] | distinct groups: ' + ' '.join(GROUPS) + ']')
-queue = list(GROUPS) if args[0] == 'all' else args
+queue = [g for g in GROUPS if g not in ('authorization', 'purity-model')] if args[0] == 'all' else args
 root = Path.cwd()
 logs, build = root / 'logs', root / 'build'
 for directory in (logs, build):
@@ -74,6 +82,8 @@ def stop(process):
 
 def run(seconds, log, *command, check=True):
     # Direct file output avoids blocking forever on inherited stdout/stderr pipes.
+    started = time.monotonic()
+    print(f'--> {log} start {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}; budget={seconds}s', flush=True)
     path = logs / log
     with path.open('w') as output:
         with_error = logs / f'{log}.stderr' if path.suffix == '.json' else None
@@ -93,6 +103,7 @@ def run(seconds, log, *command, check=True):
         finally:
             if with_error:
                 error.close()
+    print(f'<-- {log}: exit={code}; elapsed={time.monotonic() - started:.1f}s', flush=True)
     if code:
         print(f'{log}: exit {code} (see ios/logs/{log})', file=sys.stderr, flush=True)
         if check:
@@ -142,18 +153,34 @@ def verify_tests(group, methods, result):
     if run(55, name, 'xcrun', 'xcresulttool', 'get', 'test-results', 'tests', '--path', result, check=False):
         return False
 
-    def cases(nodes):
+    def cases(nodes, target=''):
         for node in nodes:
+            if node.get('nodeType') in ('UI test bundle', 'Unit test bundle', 'Test Bundle'):
+                target = node.get('name', target)
             if node.get('nodeType') == 'Test Case':
-                yield node
-            yield from cases(node.get('children', []))
+                identifier = node.get('nodeIdentifier', '').removesuffix('()')
+                # Node URLs carry target/class/method; short names alone can hide wrong-target runs.
+                url = node.get('nodeIdentifierURL', '')
+                for candidate in ('QibiTests', 'QibiUITests'):
+                    if '/' + candidate + '/' in url:
+                        target = candidate
+                yield (target + '/' + identifier, node.get('result'))
+            yield from cases(node.get('children', []), target)
 
     tests = list(cases(load(name)['testNodes']))
-    passed = [t.get('nodeIdentifier', '').split('/')[-1].removesuffix('()') for t in tests
-              if t.get('result') == 'Passed']
-    ok = bool(tests) and len(tests) == len(passed) and (not methods or sorted(passed) == sorted(methods))
+    actual = [identifier for identifier, outcome in tests if outcome == 'Passed']
+    def covers(selector, identifier):
+        return identifier == selector or identifier.startswith(selector + '/')
+    ok = (bool(tests) and len(actual) == len(tests) and len(actual) == len(set(actual))
+          and all(any(covers(sel, ident) for sel in methods) for ident in actual)
+          and all(any(covers(sel, ident) for ident in actual) for sel in methods))
+    if group in ('unit', 'purity-model'):
+        required = {'QibiTests/RankingTests/testPurityFiltersRepresentAllSevenNonemptyMasks',
+                    'QibiTests/RankingTests/testPurityTogglingExhaustivelyPreservesNonemptySelectionAndRoundTrips',
+                    'QibiTests/RankingTests/testPurityPreferencesKeepEveryLegacyRawValueAndRestoreNewPairsWithoutCollapsing'}
+        ok = ok and required.issubset(set(actual))
     if not ok:
-        print(f'{group}: requested tests did not all execute exactly once and pass; inspect {name}', file=sys.stderr)
+        print(f'{group}: requested tests (including required seven-mask model regressions) did not all execute exactly once and pass; inspect {name}', file=sys.stderr)
     return ok
 
 
@@ -178,7 +205,7 @@ def attachments(group):
 
 try:
     for group in queue:
-        for path in (bundle(group), attachments(group)):
+        for path in (bundle(group), attachments(group), logs / 'screenshots' / group):
             if path.exists():
                 shutil.rmtree(path)
     if args[0] == 'all' and (logs / 'screenshots').exists():
@@ -220,7 +247,7 @@ try:
 
     for index, group in enumerate(queue):
         seconds, allowance, methods = GROUPS[group]
-        identifiers = [f'QibiUITests/HomeNavigationUITests/{method}' for method in methods] or ['QibiTests']
+        identifiers = methods
         result, out = bundle(group), attachments(group)
         print(f'==> {group}: {allowance}s/case, {seconds}s/watchdog', flush=True)
         code = run(seconds, f'test-{group}.log', 'xcodebuild', '-project', 'Qibi.xcodeproj', '-scheme', 'Qibi',
@@ -230,7 +257,8 @@ try:
                    '-maximum-test-execution-time-allowance', str(allowance),
                    *(f'-only-testing:{identifier}' for identifier in identifiers), 'test-without-building', check=False)
         passed = False
-        if not code:
+        allowance_exceeded = 'exceeded execution time allowance' in (logs / f'test-{group}.log').read_text(errors='replace')
+        if not code and not allowance_exceeded:
             try:
                 passed = verify_tests(group, methods, result)
             except (ValueError, TypeError, KeyError) as exc:
@@ -238,15 +266,30 @@ try:
         # Best effort on failure (there may be no finalized result bundle).
         # A successful visual batch needs attachment export for --previews.
         export = None
-        if result.is_dir() and (code or group in ('home', 'search', 'detail', 'navigation')):
+        if result.is_dir() and (code or group in VISUAL):
             out.mkdir(parents=True)
             export = run(65, f'export-{group}-attachments.log', 'xcrun', 'xcresulttool',
                          'export', 'attachments', '--path', result, '--output-path', out, check=False)
-        results[group] = {'xcodebuild': code, 'passed': passed, 'attachmentExport': export}
+        results[group] = {'xcodebuild': code, 'passed': passed, 'attachmentExport': export,
+                          'selectors': list(methods), 'watchdogSeconds': seconds, 'caseAllowanceSeconds': allowance,
+                          'timeAllowanceExceeded': allowance_exceeded}
         (logs / 'test-summary.json').write_text(json.dumps(results, indent=2) + '\n')
-        status = status or code or (0 if passed and not export else 1)
-        print(f'    {group}: {"passed" if passed and not export else "failed"}', flush=True)
-        if code and index + 1 < len(queue):
+        evidence = None
+        if passed and group in VISUAL and export == 0:
+            evidence = run(35, f'evidence-{group}.log', sys.executable, 'scripts/capture_previews.py',
+                           '--groups', group, check=False)
+        results[group]['evidenceValidation'] = evidence
+        (logs / 'test-summary.json').write_text(json.dumps(results, indent=2) + '\n')
+        healthy = passed and (group not in VISUAL or (export == 0 and evidence == 0))
+        status = status or code or (0 if healthy else 1)
+        print(f'    {group}: {"passed" if healthy else "failed"}; visual pixels still require review', flush=True)
+        if not healthy:
+            # A watchdog may leave an unfinalized xcresult. Capture the ACTUAL current
+            # screen without AX, explicitly failure-only, never used as passing evidence.
+            sim(12, f'failure-{group}-screenshot.log', 'io', udid, 'screenshot',
+                logs / f'failure-{group}-screen.png', check=False)
+            sim(12, f'failure-{group}-processes.log', 'spawn', udid, 'launchctl', 'list', check=False)
+        if (code or allowance_exceeded) and index + 1 < len(queue):
             # If testmanagerd survives a case/host timeout, don't reuse its old AX session.
             sim(16, f'reset-{group}.log', 'shutdown', udid, check=False)
             sim(90, f'reboot-{group}.log', 'bootstatus', udid, '-b', check=False)

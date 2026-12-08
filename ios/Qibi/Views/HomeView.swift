@@ -15,7 +15,6 @@ struct HomeView: View {
     @AppStorage("discover.purity") private var purityRaw = PurityFilter.sfw.rawValue
     @AppStorage("home.topRange") private var range: TopRange = .oneWeek
     @AppStorage("home.showsPurity") private var showsPurity = true
-    @State private var didMigratePurity = false
     @State private var activeRequestID: String?
     @State private var imageRetryEpoch = 0
     @State private var showsFilters = false
@@ -24,9 +23,10 @@ struct HomeView: View {
 
     private var preferredFilters: SearchFilters {
         SearchFilters(category: WallpaperCategory(rawValue: categoryRaw) ?? .all,
-                      minimum: MinimumResolution(rawValue: minimumRaw) ?? .any,
-                      ratio: AspectRatioFilter(rawValue: ratioRaw) ?? .any,
-                      purity: (PurityFilter(rawValue: purityRaw) ?? .sfw).singleChoice,
+                      minimum: .any,
+                      ratio: [AspectRatioFilter.any, .landscape, .portrait].contains(AspectRatioFilter(rawValue: ratioRaw) ?? .any)
+                          ? (AspectRatioFilter(rawValue: ratioRaw) ?? .any) : .any,
+                      purity: PurityFilter(rawValue: purityRaw) ?? .sfw,
                       topRange: range, order: .descending)
     }
     private var filters: SearchFilters {
@@ -47,24 +47,24 @@ struct HomeView: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    Color.clear.frame(height: 1).id("home.top")
-                    Section {
-                        notices
-                            .padding(.horizontal, 14)
-                        WallpaperFeedResults(feed: feed, wallpapers: visible,
-                                             reload: refresh, paginate: paginate)
-                            .padding(.top, 3)
-                            .padding(.bottom, 112)
-                            .offset(x: reduceMotion ? 0 : horizontalSlide)
-                            .simultaneousGesture(feedPagingGesture)
-                    } header: { homeHeader }
+                LazyVStack(spacing: 0) {
+                    Color.clear.frame(height: 0).id("home.top").accessibilityHidden(true)
+                    notices
+                        .padding(.horizontal, 14)
+                    WallpaperFeedResults(feed: feed, wallpapers: visible,
+                                         reload: refresh, paginate: paginate)
+                        .padding(.top, 3)
+                        .padding(.bottom, 112)
+                        .offset(x: reduceMotion ? 0 : horizontalSlide)
+                        .simultaneousGesture(feedPagingGesture)
                 }
                 .frame(maxWidth: 1400)
                 .frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .scrollClipDisabled()
+            .accessibilityIdentifier("home.wallpaperScroll")
+            .qibiBrowseTopBar { homeHeader }
             .onChange(of: requestID) { _, _ in scroll.scrollTo("home.top", anchor: .top) }
             .refreshable {
                 imageRetryEpoch &+= 1
@@ -89,14 +89,6 @@ struct HomeView: View {
         .environment(\.qibiImageRetryEpoch, imageRetryEpoch)
         .task(id: requestID) { await refresh() }
         .onAppear {
-            if !didMigratePurity {
-                didMigratePurity = true
-                let storedPurity = PurityFilter(rawValue: purityRaw) ?? .sfw
-                if storedPurity.singleChoice.rawValue != purityRaw {
-                    // Migrate legacy multi-tier selections to the safest single option.
-                    purityRaw = storedPurity.singleChoice.rawValue
-                }
-            }
             #if DEBUG
             let args = ProcessInfo.processInfo.arguments
             if args.contains("--qibi-preview-home") { kind = .random; showsPurity = true }
@@ -107,7 +99,6 @@ struct HomeView: View {
             if args.contains("--qibi-preview-filters") { showsFilters = true }
             #endif
         }
-        .accessibilityIdentifier("home.wallpaperScroll")
     }
 
     private var homeHeader: some View {
@@ -139,15 +130,15 @@ struct HomeView: View {
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 3)
-        .background(alignment: .top) { BrowseHeaderBackdrop() }
     }
 
     private func choosePurity(_ value: PurityFilter) {
-        guard !value.requiresSensitiveAccess || access.snapshot.canAccessSensitive else {
-            showsAccessSettings = true
+        guard access.snapshot.canAccessSensitive else {
+            if value == .sfw { purityRaw = PurityFilter.sfw.rawValue }
+            else { showsAccessSettings = true }
             return
         }
-        purityRaw = value.rawValue
+        purityRaw = preferredFilters.purity.toggling(value).rawValue
     }
 
     private func chooseSort(_ value: FeedKind) {

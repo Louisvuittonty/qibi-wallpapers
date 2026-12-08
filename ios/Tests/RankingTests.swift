@@ -249,19 +249,76 @@ final class RankingTests: XCTestCase {
         XCTAssertFalse(PurityFilter.sfwAndSketchy.includes("nsfw"))
     }
 
-    func testPurityPickerUsesOneExclusiveChoiceAndMigratesLegacyCombosSafely() {
-        XCTAssertEqual(PurityFilter.singleChoiceCases, [.sfw, .sketchyOnly, .nsfw])
-        XCTAssertEqual(PurityFilter.singleChoiceCases.map(\.apiValue), ["100", "010", "001"])
-        XCTAssertEqual(PurityFilter.singleChoiceCases.count, 3)
-        for choice in PurityFilter.singleChoiceCases {
-            XCTAssertEqual(choice.singleChoice, choice)
-            XCTAssertEqual(PurityFilter.singleChoiceCases.filter { $0 == choice }.count, 1)
+    func testPurityFiltersRepresentAllSevenNonemptyMasks() {
+        let cases: [(PurityFilter, String)] = [(.sfw, "100"), (.sketchyOnly, "010"),
+            (.nsfw, "001"), (.sfwAndSketchy, "110"), (.sfwAndNsfw, "101"),
+            (.sketchyAndNsfw, "011"), (.all, "111")]
+        XCTAssertEqual(PurityFilter.allCases.count, 7)
+        XCTAssertEqual(Set(PurityFilter.allCases), Set(cases.map { $0.0 }))
+        XCTAssertEqual(Set(PurityFilter.allCases.map(\.apiValue)),
+                       Set(["100", "010", "001", "110", "101", "011", "111"]))
+        XCTAssertEqual(PurityFilter.selectableTiers, [.sfw, .sketchyOnly, .nsfw])
+        for (filter, bits) in cases {
+            XCTAssertEqual(filter.apiValue, bits)
+            XCTAssertEqual(filter.id, filter.rawValue)
+            XCTAssertFalse(filter.title.isEmpty)
+            XCTAssertEqual(filter.requiresSensitiveAccess, filter != .sfw)
+            for (tier, bit) in zip(PurityFilter.selectableTiers, bits) {
+                XCTAssertEqual(filter.includes(tier), bit == "1")
+            }
+            for (purity, bit) in zip(["sfw", "sketchy", "nsfw"], bits) {
+                XCTAssertEqual(filter.includes(purity), bit == "1")
+                XCTAssertEqual(filter.includes(purity.uppercased()), bit == "1")
+            }
         }
-        // Old SFW+Sketchy and all-three preferences must not restore a multi-select UI.
-        XCTAssertEqual(PurityFilter.sfwAndSketchy.singleChoice, .sfw)
-        XCTAssertEqual(PurityFilter.all.singleChoice, .sfw)
-        XCTAssertEqual(PurityFilter(rawValue: PurityFilter.sfwAndSketchy.rawValue)?.singleChoice, .sfw)
-        XCTAssertEqual(PurityFilter(rawValue: PurityFilter.all.rawValue)?.singleChoice, .sfw)
+    }
+
+    func testPurityTogglingExhaustivelyPreservesNonemptySelectionAndRoundTrips() throws {
+        for filter in PurityFilter.allCases {
+            for tier in PurityFilter.selectableTiers {
+                let current = try XCTUnwrap(Int(filter.apiValue, radix: 2))
+                let bit = try XCTUnwrap(Int(tier.apiValue, radix: 2))
+                let expected = current ^ bit
+                let next = filter.toggling(tier)
+                XCTAssertEqual(Int(next.apiValue, radix: 2), expected == 0 ? current : expected)
+                XCTAssertNotEqual(next.apiValue, "000")
+                XCTAssertTrue(PurityFilter.allCases.contains(next))
+                if expected != 0 { XCTAssertEqual(next.toggling(tier), filter) }
+            }
+            for combined in [PurityFilter.sfwAndSketchy, .sfwAndNsfw, .sketchyAndNsfw, .all] {
+                XCTAssertEqual(filter.toggling(combined), filter, "Only individual switches can be toggled")
+                XCTAssertFalse(filter.includes(combined))
+            }
+        }
+        for last in PurityFilter.selectableTiers {
+            XCTAssertEqual(last.toggling(last), last, "Removing the final selected tier must be a no-op")
+        }
+        XCTAssertEqual(PurityFilter.sfw.toggling(.nsfw), .sfwAndNsfw)
+        XCTAssertEqual(PurityFilter.sfwAndNsfw.toggling(.sfw), .nsfw)
+        XCTAssertEqual(PurityFilter.nsfw.toggling(.sketchyOnly), .sketchyAndNsfw)
+        XCTAssertEqual(PurityFilter.sketchyAndNsfw.toggling(.sfw), .all)
+        XCTAssertEqual(PurityFilter.all.toggling(.nsfw), .sfwAndSketchy)
+    }
+
+    func testPurityPreferencesKeepEveryLegacyRawValueAndRestoreNewPairsWithoutCollapsing() throws {
+        let suite = "Qibi.PurityPreferences.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cases: [(PurityFilter, String)] = [(.sfw, "sfw"), (.sketchyOnly, "sketchyOnly"),
+            (.sfwAndSketchy, "sfwAndSketchy"), (.nsfw, "nsfw"), (.all, "all"),
+            (.sfwAndNsfw, "sfwAndNsfw"), (.sketchyAndNsfw, "sketchyAndNsfw")]
+        for (filter, raw) in cases {
+            XCTAssertEqual(filter.rawValue, raw)
+            defaults.set(raw, forKey: "discover.purity")
+            let restored = try XCTUnwrap(defaults.string(forKey: "discover.purity").flatMap(PurityFilter.init(rawValue:)))
+            XCTAssertEqual(restored, filter)
+            XCTAssertEqual(restored.apiValue, filter.apiValue, "Restoration must not migrate combinations to SFW")
+            defaults.set(filter.rawValue, forKey: "discover.purity")
+            XCTAssertEqual(defaults.string(forKey: "discover.purity"), raw)
+        }
+        for unknown in ["", "000", "100", "sketchy", "SFW", "unknown"] {
+            XCTAssertNil(PurityFilter(rawValue: unknown))
+        }
     }
 
     func testSensitiveFeedsRequireKeyAndConsentBeforeAnyNetworkRequest() async {

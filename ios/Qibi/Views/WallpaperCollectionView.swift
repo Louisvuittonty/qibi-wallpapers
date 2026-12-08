@@ -15,6 +15,7 @@ struct WallpaperCollectionView: View {
     @State private var selection: SearchFilters
     @State private var showsPurity = true
     @State private var showsFilters = false
+    @State private var showsAccessSettings = false
     @State private var imageRetryEpoch = 0
     @State private var activeRequestID: String?
     private let kind: FeedKind = .popular
@@ -23,9 +24,12 @@ struct WallpaperCollectionView: View {
         self.title = title
         self.query = query
         self.style = style
-        var initialFilters = filters
-        initialFilters.purity = initialFilters.purity.singleChoice
-        _selection = State(initialValue: initialFilters)
+        var visibleFilters = filters
+        visibleFilters.minimum = .any
+        if ![AspectRatioFilter.any, .landscape, .portrait].contains(visibleFilters.ratio) {
+            visibleFilters.ratio = .any
+        }
+        _selection = State(initialValue: visibleFilters)
     }
 
     private var effectiveFilters: SearchFilters {
@@ -49,20 +53,18 @@ struct WallpaperCollectionView: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(spacing: 0) {
                     Color.clear.frame(height: 0).id("collection.top").accessibilityHidden(true)
-                    Section {
-                        notices
-                        WallpaperFeedResults(feed: feed, wallpapers: visible, reload: refresh, paginate: paginate)
-                            .padding(.bottom, 24)
-                    } header: {
-                        header
-                    }
+                    notices
+                    WallpaperFeedResults(feed: feed, wallpapers: visible, reload: refresh, paginate: paginate)
+                        .padding(.bottom, 24)
                 }
                 .frame(maxWidth: 1400)
                 .frame(maxWidth: .infinity)
             }
             .scrollClipDisabled()
+            .accessibilityIdentifier("collection.screen")
+            .qibiBrowseTopBar { header }
             .onChange(of: requestID) { _, _ in scroll.scrollTo("collection.top", anchor: .top) }
         }
         .background(QibiTheme.canvas.ignoresSafeArea())
@@ -71,14 +73,22 @@ struct WallpaperCollectionView: View {
         .sheet(isPresented: $showsFilters) {
             FiltersView(filters: selection, entry: .collection) { selection = $0 }
         }
+        .sheet(isPresented: $showsAccessSettings) {
+            NavigationStack {
+                APIKeySettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { showsAccessSettings = false }
+                        }
+                    }
+            }
+        }
         .environment(\.qibiImageRetryEpoch, imageRetryEpoch)
         .task(id: requestID) { await refresh() }
         .refreshable {
             imageRetryEpoch &+= 1
             await refresh()
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("collection.screen")
         .accessibilityAction(.escape) { dismiss() }
     }
 
@@ -118,7 +128,6 @@ struct WallpaperCollectionView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 3)
-        .background { BrowseHeaderBackdrop() }
     }
 
     private var heading: some View {
@@ -165,12 +174,12 @@ struct WallpaperCollectionView: View {
     }
 
     private func selectPurity(_ option: PurityFilter) {
-        guard !option.requiresSensitiveAccess || access.snapshot.canAccessSensitive else {
-            // The existing collection FiltersView handles key validation and consent.
-            showsFilters = true
+        guard access.snapshot.canAccessSensitive else {
+            if option == .sfw { selection.purity = .sfw }
+            else { showsAccessSettings = true }
             return
         }
-        selection.purity = option
+        selection.purity = selection.purity.toggling(option)
     }
 
     @ViewBuilder private var notices: some View {

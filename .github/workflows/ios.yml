@@ -13,7 +13,8 @@ permissions:
 
 concurrency:
   group: qibi-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer manual preview must not cancel unrelated evidence already in flight.
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -22,12 +23,12 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 3
-      matrix: ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && '{"include":[{"label":"test-basics","batches":"unit authorization settings"},{"label":"test-home","batches":"home"},{"label":"test-interactions","batches":"search detail navigation"}]}' || '{"include":[{"label":"build","batches":"all"}]}') }}
-    # The standalone Intel simulator timed out during scheme/destination discovery.
-    # Use a standard Apple Silicon runner for the two affected test groups only.
-    runs-on: ${{ (matrix.label == 'test-basics' || matrix.label == 'test-interactions') && 'macos-15' || 'macos-15-intel' }}
-    # Batch/process limits are in test_simulator.sh. Leave room to upload diagnostics.
-    timeout-minutes: 70
+      matrix: ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-scroll","batches":"home-scroll","job_minutes":38,"test_minutes":30},{"label":"test-filters","batches":"filters","job_minutes":38,"test_minutes":30},{"label":"test-purity-home","batches":"purity-ui","job_minutes":38,"test_minutes":30},{"label":"test-purity-collection","batches":"collection-purity","job_minutes":38,"test_minutes":30},{"label":"test-regressions","batches":"home-controls search detail navigation settings","job_minutes":70,"test_minutes":62}]}' || '{"include":[{"label":"build","batches":"all","job_minutes":95,"test_minutes":75}]}') }}
+    # build11 on Intel spent ~6m before the first test and 149s in app launch.
+    # Use Apple Silicon for ALL real UI jobs, not only the old interactions job.
+    runs-on: macos-15
+    # Reserve time for always-upload even after a bounded simulator failure.
+    timeout-minutes: ${{ matrix.job_minutes }}
     defaults:
       run:
         working-directory: ios
@@ -38,12 +39,13 @@ jobs:
           persist-credentials: false
       - name: Select Xcode 26.2 for native Liquid Glass
         run: |
+          uname -m
           test -d /Applications/Xcode_26.2.app
           sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
       - name: Run independent iPhone XCTest batches and validate preview evidence
-        timeout-minutes: 45
+        timeout-minutes: ${{ matrix.test_minutes }}
         env:
           QIBI_TEST_BATCHES: ${{ matrix.batches }}
         run: |
@@ -53,6 +55,24 @@ jobs:
             read -r -a batches <<< "$QIBI_TEST_BATCHES"
             bash scripts/test_simulator.sh "${batches[@]}"
           fi
+      - name: Summarize actual assertions and evidence, never package success as UI approval
+        if: always()
+        timeout-minutes: 1
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          path = Path('logs/test-summary.json')
+          data = json.loads(path.read_text()) if path.exists() else {}
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write('## Real XCTest assertions and evidence\n\n')
+              out.write('Unsigned IPA packaging is **not** UI approval. Material/status-bar continuity still requires inspection of unmodified before/after PNGs.\n\n')
+              out.write('| Batch | XCTest cases passed | xcodebuild | Evidence validation |\n|---|---|---|---|\n')
+              for name, result in data.items():
+                  out.write(f"| {name} | {result.get('passed')} | {result.get('xcodebuild')} | {result.get('evidenceValidation', 'n/a')} |\n")
+              if not data:
+                  out.write('| startup/build | NOT EXECUTED | see logs | none |\n')
+          PY
       - name: Build and validate unsigned device IPA
         if: github.ref != 'refs/heads/ios/reference-alignment-preview'
         timeout-minutes: 12
@@ -84,7 +104,7 @@ jobs:
     # Simulator failures must not hide device-compiler errors on the preview branch.
     # This diagnostic artifact isn't a release and doesn't certify UI test results.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ios/reference-alignment-preview'
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 20
     defaults:
       run:
@@ -96,6 +116,7 @@ jobs:
           persist-credentials: false
       - name: Select Xcode 26.2 for native Liquid Glass
         run: |
+          uname -m
           test -d /Applications/Xcode_26.2.app
           sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
           xcodebuild -version

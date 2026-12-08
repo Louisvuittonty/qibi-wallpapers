@@ -12,14 +12,25 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / 'logs'
 APP_ID = 'io.github.louisvuittonty.qibi'
+import hashlib
+import struct
+
 EVIDENCE = {
-    'home': {
+    'home-controls': {
         'testHomeSortRailAndRankingRange': ('home-sort-rail-leading', 'home-sort-rail-trailing', 'home-toplist-range-menu'),
-        'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue': ('home-filters-direction',),
-        'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls': (
-            ('home-before-scroll-glass-rails', 'home-before-scroll-ui'), ('home-scrolled-glass-rails', 'home-scrolled-ui'),
-        ),
     },
+    'filters': {'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue': (
+        'home-filters-minimal', 'home-filters-direction',
+    )},
+    'home-scroll': {'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls': (
+        'home-before-scroll-glass-rails', 'home-scrolled-glass-rails', 'home-scroll-geometry',
+    )},
+    'purity-ui': {'testLockedPurityRequiresAuthorization': (
+        'home-purity-sfw-locked', 'home-purity-sketchyOnly-key-settings', 'home-purity-nsfw-key-settings',
+    )},
+    'collection-purity': {'testCollectionLockedPurityRequiresOriginalKeySettings': (
+        'collection-purity-sfw-locked', 'collection-purity-sketchyOnly-key-settings', 'collection-purity-nsfw-key-settings',
+    )},
     'search': {'testNativeSearchResultsAndRemovableHistory': (
         'search-native-entry', 'search-results-nature', 'search-retained-history',
     )},
@@ -30,33 +41,65 @@ EVIDENCE = {
         'navigation-drag-before', 'navigation-drag-after', 'discover-space-collection', 'favorites-root',
     )},
 }
+EVIDENCE['authorization'] = EVIDENCE['purity-ui']
 
 
-def export_evidence(out):
-    copies = []
-    for group, tests in EVIDENCE.items():
+def export_evidence(out, groups):
+    summary = json.loads((LOG / 'test-summary.json').read_text())
+    for group in groups:
+        record = summary.get(group, {})
+        if record.get('passed') is not True or record.get('xcodebuild') != 0 or record.get('attachmentExport') != 0:
+            raise SystemExit(f'{group}: refusing screenshots from a missing, failed, skipped or unexported test batch')
         directory = (LOG / 'ui-test-attachments' / group).resolve()
         manifest = json.loads((directory / 'manifest.json').read_text())
-        for method, shots in tests.items():
-            entries = [a for test in manifest
-                       if test['testIdentifier'].split('/')[-1].removesuffix('()') == method
-                       for a in test['attachments']]
-            for shot in shots:
-                label, destination = (shot, shot) if isinstance(shot, str) else shot
+        copies, evidence = [], []
+        for method, labels in EVIDENCE[group].items():
+            tests = [test for test in manifest if test['testIdentifier'] == f'HomeNavigationUITests/{method}()']
+            if len(tests) != 1:
+                raise SystemExit(f'{group}/{method}: expected exactly one manifest test')
+            entries = tests[0]['attachments']
+            for label in labels:
                 matches = [a for a in entries if a.get('suggestedHumanReadableName', '').startswith(label + '_')]
-                if len(matches) != 1:
-                    raise SystemExit(f'{group}/{method}: expected one XCTest attachment {label}, found {len(matches)}')
-                source = (directory / matches[0]['exportedFileName']).resolve()
-                if source.parent != directory or not source.is_file() or source.suffix.lower() != '.png':
-                    raise SystemExit(f'{group}/{method}: missing or invalid PNG for {label}')
-                with source.open('rb') as file:
-                    if file.read(8) != b'\x89PNG\r\n\x1a\n':
-                        raise SystemExit(f'{group}/{method}: invalid PNG header for {label}')
-                copies.append((source, out / f'{destination}.png'))
-    out.mkdir(parents=True, exist_ok=True)
-    for source, destination in copies:
-        shutil.copy2(source, destination)
-    print(f'Exported {len(copies)} genuine XCTest PNGs; all attachment names matched.')
+                if len(matches) != 1 or matches[0].get('isAssociatedWithFailure'):
+                    raise SystemExit(f'{group}/{method}: expected one non-failure attachment {label}, got {len(matches)}')
+                entry = matches[0]
+                source = (directory / entry['exportedFileName']).resolve()
+                extension = '.json' if label.endswith('-geometry') else '.png'
+                if source.parent != directory or not source.is_file() or source.suffix.lower() != extension:
+                    raise SystemExit(f'{group}/{method}: missing or invalid source for {label}')
+                raw = source.read_bytes()
+                dimensions = None
+                if extension == '.png':
+                    if len(raw) < 24 or raw[:8] != b'\x89PNG\r\n\x1a\n' or raw[12:16] != b'IHDR':
+                        raise SystemExit(f'{group}/{method}: invalid PNG for {label}')
+                    dimensions = struct.unpack('>II', raw[16:24])
+                    if min(dimensions) < 300:
+                        raise SystemExit(f'{group}/{method}: expected a genuine full-screen iPhone PNG')
+                else:
+                    geometry = json.loads(raw)
+                    if (geometry['afterSort']['y'] - geometry['beforeSort']['y']) ** 2 > 144:
+                        raise SystemExit('Pinned rail geometry changed beyond tolerance')
+                    if geometry['afterCard'] and geometry['afterCard']['y'] >= geometry['beforeCard']['y'] - 24:
+                        raise SystemExit('No verified upward wallpaper movement')
+                destination = out / group / f'{label}{extension}'
+                copies.append((source, destination))
+                evidence.append({'method': method, 'label': label, 'exportedFileName': source.name,
+                                 'sha256': hashlib.sha256(raw).hexdigest(), 'bytes': len(raw),
+                                 'timestamp': entry.get('timestamp'), 'dimensions': dimensions})
+        if group == 'home-scroll':
+            before, after = evidence[:2]
+            if before['sha256'] == after['sha256'] or not isinstance(before['timestamp'], (int, float)) or not isinstance(after['timestamp'], (int, float)) or before['timestamp'] >= after['timestamp']:
+                raise SystemExit('Before/after must be different, chronologically ordered real screenshots')
+        destination = out / group
+        destination.mkdir(parents=True, exist_ok=True)
+        for source, target in copies:
+            shutil.copy2(source, target)  # Byte-for-byte copies; no crop, recolor or reconstruction.
+        index = {'group': group, 'commit': os.environ.get('GITHUB_SHA'), 'runID': os.environ.get('GITHUB_RUN_ID'),
+                 'source': 'real XCTest attachments; public SFW; no API key or sensitive image',
+                 'uiAssertions': 'passed', 'visualApproval': 'NOT AUTOMATED: inspect full-screen status/header continuity',
+                 'attachments': evidence}
+        (destination / 'evidence-index.json').write_text(json.dumps(index, indent=2) + '\n')
+        print(f'{group}: exported {len(copies)} genuine attachments; visual material approval is separate.')
 
 
 def capture_static(out):
@@ -100,12 +143,16 @@ def capture_static(out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--with-static', action='store_true', help='internal: test_simulator.sh all --previews')
+    parser.add_argument('--groups', nargs='+', choices=sorted(EVIDENCE),
+                        help='validate only these independent batches; defaults to all canonical visual batches')
+    parser.add_argument('--with-static', action='store_true', help='optional DEBUG visual aids, never test evidence')
     args = parser.parse_args()
     out = LOG / 'screenshots'
-    export_evidence(out)
+    export_evidence(out, args.groups or [g for g in EVIDENCE if g != 'authorization'])
     if args.with_static:
-        capture_static(out)
+        static = out / 'static-debug-not-test-evidence'
+        static.mkdir(parents=True, exist_ok=True)
+        capture_static(static)
 
 
 if __name__ == '__main__':

@@ -117,19 +117,13 @@ enum AspectRatioFilter: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum PurityFilter: String, CaseIterable, Identifiable, Sendable {
+    // Keep existing raw values stable for saved preferences; add the two missing pairs.
     case sfw, sketchyOnly, sfwAndSketchy, nsfw, all
+    case sfwAndNsfw, sketchyAndNsfw
 
-    /// Only these three one-hot values are offered to the user as choices.
-    static let singleChoiceCases: [PurityFilter] = [.sfw, .sketchyOnly, .nsfw]
+    /// Independent switches. Their combined selection is any of the seven nonempty cases.
+    static let selectableTiers: [PurityFilter] = [.sfw, .sketchyOnly, .nsfw]
 
-    /// Upgrade legacy combined values to the least revealing choice. This keeps
-    /// old preferences safe and guarantees that a single chip remains selected.
-    var singleChoice: PurityFilter {
-        switch self {
-        case .sfw, .sketchyOnly, .nsfw: return self
-        case .sfwAndSketchy, .all: return .sfw
-        }
-    }
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -138,24 +132,47 @@ enum PurityFilter: String, CaseIterable, Identifiable, Sendable {
         case .sfwAndSketchy: return "安全与敏感 · SFW + Sketchy"
         case .nsfw: return "成人 · NSFW"
         case .all: return "全部内容"
+        case .sfwAndNsfw: return "安全与成人 · SFW + NSFW"
+        case .sketchyAndNsfw: return "敏感与成人 · Sketchy + NSFW"
         }
     }
     var apiValue: String {
+        let bits = String(mask, radix: 2)
+        return String(repeating: "0", count: 3 - bits.count) + bits
+    }
+    private var mask: UInt8 {
         switch self {
-        case .sfw: return "100"
-        case .sketchyOnly: return "010"
-        case .sfwAndSketchy: return "110"
-        case .nsfw: return "001"
-        case .all: return "111"
+        case .sfw: return 0b100
+        case .sketchyOnly: return 0b010
+        case .sfwAndSketchy: return 0b110
+        case .nsfw: return 0b001
+        case .all: return 0b111
+        case .sfwAndNsfw: return 0b101
+        case .sketchyAndNsfw: return 0b011
         }
     }
     var requiresSensitiveAccess: Bool { self != .sfw }
 
+    /// Only individual switches are membership queries; combinations are selections.
+    func includes(_ single: PurityFilter) -> Bool {
+        guard Self.selectableTiers.contains(single) else { return false }
+        return mask & single.mask != 0
+    }
+
+    /// Ignore combined inputs and refuse to remove the last selected switch.
+    /// There is deliberately no empty/000 value that could be sent to the API.
+    func toggling(_ single: PurityFilter) -> PurityFilter {
+        guard Self.selectableTiers.contains(single) else { return self }
+        let nextMask = mask ^ single.mask
+        return Self.allCases.first { $0.mask == nextMask } ?? self
+    }
+
+    /// API payloads must name a known individual purity, never a mask or combination.
     func includes(_ purity: String) -> Bool {
         switch purity.lowercased() {
-        case "sfw": return self == .sfw || self == .sfwAndSketchy || self == .all
-        case "sketchy": return self == .sketchyOnly || self == .sfwAndSketchy || self == .all
-        case "nsfw": return self == .nsfw || self == .all
+        case "sfw": return includes(.sfw)
+        case "sketchy": return includes(.sketchyOnly)
+        case "nsfw": return includes(.nsfw)
         default: return false
         }
     }

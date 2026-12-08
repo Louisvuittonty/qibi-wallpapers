@@ -36,20 +36,16 @@ struct FavoritesView: View {
         let results = filtered(available)
         let batch = available.filter(\.isSFW)
         return ScrollView {
-            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                Section {
-                    if results.isEmpty {
-                        emptyState(available: available)
-                            .frame(minHeight: 330)
-                    } else {
-                        WallpaperGrid(wallpapers: results, showsFavoriteBadge: false)
-                        Text("没有更多内容了")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 14)
-                    }
-                } header: {
-                    header(count: available.count, canSave: !batch.isEmpty)
+            LazyVStack(spacing: 0) {
+                if results.isEmpty {
+                    emptyState(available: available)
+                        .frame(minHeight: 330)
+                } else {
+                    WallpaperGrid(wallpapers: results, showsFavoriteBadge: false)
+                    Text("没有更多内容了")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 14)
                 }
             }
             .frame(maxWidth: 1400)
@@ -57,6 +53,7 @@ struct FavoritesView: View {
             .padding(.bottom, 100)
         }
         .scrollClipDisabled()
+        .qibiBrowseTopBar { header(count: available.count, canSave: !batch.isEmpty) }
         .background { QibiCanvas() }
         .navigationTitle("收藏")
         .toolbar(.hidden, for: .navigationBar)
@@ -175,7 +172,6 @@ struct FavoritesView: View {
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
-        .background { BrowseHeaderBackdrop() }
     }
 
     private func headerIcon(_ name: String) -> some View {

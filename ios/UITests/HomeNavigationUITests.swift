@@ -1,6 +1,7 @@
 import XCTest
 
-/// App UI on a clean iOS 26 iPhone. No fixtures, keys, preview flags or material/pixel assertions.
+/// Real iOS 26 UI, public SFW network data only; never inject keys or sensitive images.
+/// Full-screen screenshots and AX geometry are evidence, not a material/visual approval.
 @MainActor
 final class HomeNavigationUITests: XCTestCase {
     private enum MissingUI: Error { case contract }
@@ -23,8 +24,8 @@ final class HomeNavigationUITests: XCTestCase {
             try selected(option, "sort \(key)")
         }
         attach("home-sort-rail-trailing", in: app)
-        let opener = id("home.topRangeMenu", in: app)
-        let week = id("home.topRange.1w", in: app)
+        let opener = app.buttons["home.topRangeMenu"].firstMatch
+        let week = app.buttons["home.topRange.1w"].firstMatch
         XCTAssertFalse(week.exists, "Ranking periods must not be offered in the views sort.")
         let ranking = sort("toplist", in: app)
         try reveal(ranking, on: rail, towardTrailing: false)
@@ -53,7 +54,7 @@ final class HomeNavigationUITests: XCTestCase {
         toggle.tap()
         try checkPurity(!original, in: app)
         try selected(random, "sort after toggling purity")
-        XCTAssertFalse(id("home.topRange.1w", in: app).exists)
+        XCTAssertFalse(app.buttons["home.topRange.1w"].firstMatch.exists)
         app.terminate()
         app.launch()
         try checkPurity(!original, in: app)
@@ -63,93 +64,160 @@ final class HomeNavigationUITests: XCTestCase {
 
     func testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue() throws {
         let app = launch()
-        try expandPurity(in: app)
         let filters = app.buttons["home.filters"].firstMatch
         try tap(filters, "home filters")
-        let rail = id("filters.ratio", in: app)
-        try ready(rail, "direction rail")
-        let native = app.segmentedControls["filters.ratio.segments"].firstMatch
-        let control = native.exists ? native : id("filters.ratio.segments", in: app)
+        let cancel = app.buttons["filters.cancel"].firstMatch
+        let apply = app.buttons["filters.apply"].firstMatch
+        try ready(cancel, "close filter sheet")
+        try ready(apply, "apply filter sheet")
+        let control = app.segmentedControls["filters.ratio.segments"].firstMatch
         try visible(control, "direction segmented control")
         let options = directions.map { control.buttons[$0].firstMatch }
-        for (index, option) in options.enumerated() { try visible(option, "direction \(directions[index])") }
-        let custom = id("filters.ratio.custom", in: app)
-        func picked() -> [Int] { options.indices.filter { options[$0].isSelected } }
-        let stored = picked()
-        let customBefore = custom.exists ? custom.label : nil
-        XCTAssertTrue(stored.count == 1 ? customBefore == nil : stored.isEmpty && customBefore != nil,
-                      "A stored direction or custom ratio must be exposed")
-        guard let draft = options.first(where: { !$0.isSelected }) else {
-            XCTFail("A different draft direction must be available")
-            throw MissingUI.contract
-        }
-        try reveal(draft, on: rail)
-        draft.tap()
-        try selected(draft, "changed draft direction")
+        for option in options { try ready(option, "visible direction") }
+        let frames = options.map(\.frame)
+        XCTAssertLessThan(frames[0].midX, frames[1].midX)
+        XCTAssertLessThan(frames[1].midX, frames[2].midX)
+        XCTAssertEqual(frames[0].midY, frames[2].midY, accuracy: 4, "All directions share one horizontal rail")
+        let switches = ["general", "anime", "people"].map { app.switches["filters.category.\($0)"].firstMatch }
+        for item in switches { try ready(item, "composable category switch") }
+        // Exactly ONE scoped AX snapshot, inspected in memory. Do not poll the
+        // entire application separately for every deleted legacy control.
+        let content = app.scrollViews.containing(.switch, identifier: "filters.category.general").firstMatch
+        try visible(content, "filter content scroll view")
+        let snapshot = try content.snapshot()
+        let nodes = flatten(snapshot)
+        let texts = Set(nodes.filter { $0.elementType == .staticText }.map(\.label).filter { !$0.isEmpty })
+        XCTAssertTrue(texts.isSubset(of: Set(["方向", "类型", "全部", "横向", "纵向", "综合", "动漫", "人物"])),
+                      "Filter content must contain only direction/category labels, not grading, advanced controls, reset or explanation: \(texts)")
+        let switchNodes = nodes.filter { $0.elementType == .switch }
+        XCTAssertEqual(switchNodes.count, 3, "Exactly three category switches")
+        XCTAssertEqual(Set(switchNodes.map(\.label)), Set(["综合", "动漫", "人物"]))
+        XCTAssertEqual(Set(switchNodes.map(\.identifier)),
+                       Set(["filters.category.general", "filters.category.anime", "filters.category.people"]))
+        let allowedIDs: Set<String> = ["filters.ratio", "filters.ratio.segments", "filters.category",
+                                       "filters.category.general", "filters.category.anime", "filters.category.people"]
+        XCTAssertTrue(nodes.filter { $0.identifier.hasPrefix("filters.") }.allSatisfy { allowedIDs.contains($0.identifier) },
+                      "No legacy filter control is permitted, including collapsed advanced controls")
+        XCTAssertTrue(nodes.filter { $0.elementType == .button }.allSatisfy { directions.contains($0.label) },
+                      "No reset, content-settings or advanced button in the content area")
+        attach("home-filters-minimal", in: app)
+        try assertSwitches(switches, [true, true, true])
+        try selected(options[0], "initial all directions")
+        switches[0].tap()
+        try assertSwitches(switches, [false, true, true])
+        switches[1].tap()
+        try assertSwitches(switches, [false, false, true])
+        switches[2].tap()
+        try assertSwitches(switches, [false, false, true]) // Cannot disable the last category.
+        switches[0].tap()
+        try assertSwitches(switches, [true, false, true])
+        options[1].tap()
+        try selected(options[1], "landscape draft")
+        try tap(apply, "apply combined categories and direction")
+        try tap(filters, "reopen applied filters")
+        try selected(options[1], "persisted landscape")
+        try assertSwitches(switches, [true, false, true])
         attach("home-filters-direction", in: app)
-        let cancel = app.buttons["filters.cancel"].firstMatch
-        try tap(cancel, "cancel filters")
-        try expect("Cancel closes the filter sheet") { !cancel.exists }
-        try tap(filters, "reopen home filters")
-        try visible(control, "restored direction control")
-        XCTAssertEqual(picked(), stored, "Cancel must not persist the changed direction")
-        XCTAssertEqual(custom.exists ? custom.label : nil, customBefore)
+        switches[1].tap()
+        options[2].tap()
+        try tap(cancel, "cancel changed draft")
+        try tap(filters, "reopen after cancellation")
+        try selected(options[1], "cancel must retain applied direction")
+        try assertSwitches(switches, [true, false, true])
     }
 
     func testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls() throws {
         let app = launch()
-        try expandPurity(in: app)
         let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
         let sortRail = app.scrollViews["home.sortMenu"].firstMatch
         let purityRail = app.scrollViews["home.purityMenu"].firstMatch
         try ready(feed, "wallpaper feed")
         try ready(sortRail, "pinned sort rail")
         try ready(purityRail, "pinned purity rail")
-        let first = wallpapers(in: app).firstMatch
-        try visible(first, "public SFW wallpaper", timeout: 30)
-        let card = app.buttons[first.identifier].firstMatch
-        let beforeY = card.frame.midY
-        let headerY = sortRail.frame.minY
+        let first = feed.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "wallpaper.")).firstMatch
+        try visible(first, "public SFW wallpaper metadata", timeout: 35)
+        try ready(first, "public SFW wallpaper")
+        let cardID = first.identifier
+        let card = feed.buttons[cardID].firstMatch
+        let beforeCard = card.frame
+        let beforeSort = sortRail.frame
+        let beforePurity = purityRail.frame
+        let beforeFeed = feed.frame
         attach("home-before-scroll-glass-rails", in: app)
+        // A real upward drag within the feed. No scene flag or pre-scrolled screenshot.
         feed.swipeUp(velocity: .slow)
         try ready(sortRail, "sort rail after scrolling")
         try ready(purityRail, "purity rail after scrolling")
-        XCTAssertEqual(sortRail.frame.minY, headerY, accuracy: 12)
-        XCTAssertTrue(!card.exists || card.frame.midY < beforeY - 8,
-                      "The wallpaper grid must move under the pinned controls")
+        let afterSort = sortRail.frame
+        let afterPurity = purityRail.frame
+        let afterFeed = feed.frame
+        let afterCard = card.exists ? card.frame : .null
         attach("home-scrolled-glass-rails", in: app)
+        attachJSON("home-scroll-geometry", [
+            "source": "live-public-SFW; no key; no sensitive images; no screenshot reconstruction",
+            "gesture": "home.wallpaperScroll.swipeUp(slow)", "cardID": cardID,
+            "screen": rect(app.frame), "beforeFeed": rect(beforeFeed), "afterFeed": rect(afterFeed),
+            "beforeSort": rect(beforeSort), "afterSort": rect(afterSort),
+            "beforePurity": rect(beforePurity), "afterPurity": rect(afterPurity),
+            "beforeCard": rect(beforeCard), "afterCard": afterCard.isNull ? [:] : rect(afterCard),
+            "visualReviewRequired": "Compare unmodified full-screen PNGs: wallpaper behind status bar, no white/gray hard boundary. AX geometry alone cannot certify pixels.",
+        ])
+        XCTAssertEqual(afterSort.minY, beforeSort.minY, accuracy: 12)
+        XCTAssertEqual(afterPurity.minY, beforePurity.minY, accuracy: 12)
+        XCTAssertTrue(afterCard.isNull || afterCard.midY < beforeCard.midY - 24,
+                      "The same wallpaper must actually move upward under the pinned controls")
+        XCTAssertEqual(afterFeed.minY, beforeFeed.minY, accuracy: 2, "Only the content, not the viewport, scrolls")
+        XCTAssertEqual(afterFeed.width, beforeFeed.width, accuracy: 2)
+        // Native safeAreaBar's AX viewport may start below the status bar even
+        // when UIScrollView draws beneath it. Do not mistake AX bounds for pixels:
+        // the unmodified full-screen before/after images are the visual gate.
     }
 
     func testLockedPurityRequiresAuthorization() throws {
+        let app = launch(preferences: ["-discover.purity": "all"])
+        // Persisted sensitive combinations without a grant must still render SFW only.
+        try assertLockedPurities(in: app, prefix: "home")
+    }
+
+    func testCollectionLockedPurityRequiresOriginalKeySettings() throws {
         let app = launch()
-        try expandPurity(in: app)
-        let rail = app.scrollViews["home.purityMenu"].firstMatch
-        try ready(rail, "purity rail")
-        let safe = app.buttons["home.purity.sfw"].firstMatch
-        let sketchy = app.buttons["home.purity.sketchyOnly"].firstMatch
-        let nsfw = app.buttons["home.purity.nsfw"].firstMatch
-        try ready(safe, "safe purity option")
-        try ready(sketchy, "sensitive purity option")
-        try reveal(nsfw, on: rail)
-        try ready(nsfw, "adult purity option")
-        try selected(safe, "exactly one initial purity selected")
-        XCTAssertFalse(sketchy.isSelected)
-        XCTAssertFalse(nsfw.isSelected)
-        safe.tap()
-        try selected(safe, "single safe option")
-        XCTAssertFalse(sketchy.isSelected)
-        XCTAssertFalse(nsfw.isSelected)
-        try tap(sketchy, "request locked sensitive content")
-        let input = app.secureTextFields["apiKey.input"].firstMatch
-        let validate = app.buttons["apiKey.validate"].firstMatch
-        try visible(input, "credential entry for locked content")
-        try visible(validate, "validate key button")
-        XCTAssertFalse(validate.isEnabled, "A fresh simulator has no key to validate")
-        try tap(app.navigationBars.buttons["完成"].firstMatch, "dismiss authorization without a key")
-        try expect("Authorization sheet closes") { !input.exists }
-        try selected(app.buttons["home.purity.sfw"].firstMatch, "SFW remains selected")
-        XCTAssertFalse(sketchy.isSelected)
-        XCTAssertFalse(nsfw.isSelected)
+        try tap(searchTab(in: app), "native search tab")
+        let entry = app.scrollViews["search.screen"].firstMatch
+        try tap(entry.buttons["search.suggestion.nature"].firstMatch, "public nature suggestion")
+        try ready(app.buttons["collection.back"].firstMatch, "search collection")
+        try assertLockedPurities(in: app, prefix: "collection")
+    }
+
+    private func assertLockedPurities(in app: XCUIApplication, prefix: String) throws {
+        let rail = app.scrollViews["\(prefix).purityMenu"].firstMatch
+        try ready(rail, "three independent purity buttons")
+        let keys = ["sfw", "sketchyOnly", "nsfw"]
+        let buttons = keys.map { rail.buttons["\(prefix).purity.\($0)"].firstMatch }
+        for item in buttons { try ready(item, "purity button") }
+        let snapshot = try rail.snapshot()
+        let purityIDs = flatten(snapshot).filter { $0.elementType == .button && $0.identifier.hasPrefix("\(prefix).purity.") }.map(\.identifier)
+        XCTAssertEqual(Set(purityIDs), Set(keys.map { "\(prefix).purity.\($0)" }))
+        XCTAssertEqual(purityIDs.count, 3, "Three separate buttons, not a single mutually exclusive picker")
+        try selected(buttons[0], "unauthorized effective SFW")
+        XCTAssertFalse(buttons[1].isSelected)
+        XCTAssertFalse(buttons[2].isSelected)
+        buttons[0].tap()
+        try selected(buttons[0], "cannot remove the last effective SFW choice")
+        attach("\(prefix)-purity-sfw-locked", in: app)
+        for index in [1, 2] {
+            try tap(buttons[index], "open original key settings for \(keys[index])")
+            let input = app.secureTextFields["apiKey.input"].firstMatch
+            let validate = app.buttons["apiKey.validate"].firstMatch
+            try visible(input, "original credential field, not filter sheet")
+            try visible(validate, "original validate key button")
+            XCTAssertFalse(validate.isEnabled, "A guest has no key to validate")
+            attach("\(prefix)-purity-\(keys[index])-key-settings", in: app)
+            try tap(app.navigationBars.buttons["完成"].firstMatch, "dismiss authorization without a key")
+            try ready(rail, "returned purity rail")
+            try selected(buttons[0], "SFW remains selected after refusing authorization")
+            XCTAssertFalse(buttons[1].isSelected)
+            XCTAssertFalse(buttons[2].isSelected)
+        }
     }
 
     func testNativeSearchResultsAndRemovableHistory() throws {
@@ -174,12 +242,13 @@ final class HomeNavigationUITests: XCTestCase {
         try ready(back, "back button in the pushed results header")
         let results = window.scrollViews["collection.screen"].firstMatch
         try visible(results, "collection screen")
-        let heading = results.staticTexts["collection.title"].firstMatch
+        let heading = window.staticTexts["collection.title"].firstMatch
         try visible(heading, "search results header")
         XCTAssertEqual(heading.label, "“\(query)” 的搜索结果")
-        try ready(results.buttons["collection.togglePurity"].firstMatch, "results-header purity toggle")
-        try selected(results.buttons["collection.purity.sfw"].firstMatch, "public SFW results purity")
-        try ready(results.buttons["collection.filters"].firstMatch, "results-header filter button")
+        // safeAreaBar header is a sibling of the content, not inside its AX tree.
+        try ready(window.buttons["collection.togglePurity"].firstMatch, "results-header purity toggle")
+        try selected(window.buttons["collection.purity.sfw"].firstMatch, "public SFW results purity")
+        try ready(window.buttons["collection.filters"].firstMatch, "results-header filter button")
         let card = results.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "wallpaper.")).firstMatch
         try visible(card, "public SFW nature results", timeout: 30)
         attach("search-results-nature", in: app)
@@ -293,15 +362,43 @@ final class HomeNavigationUITests: XCTestCase {
         try selected(home, "restored home tab")
     }
 
-    private func launch() -> XCUIApplication {
-        // Fail fast: never run AX snapshots, a second app launch, or app termination
-        // as failure diagnostics. The runner supervises each hung process externally.
+    private func launch(preferences: [String: String] = [:]) -> XCUIApplication {
+        // Never collect a global AX tree or relaunch the app as failure diagnostics.
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_Hans_CN",
-                               "-discover.purity", "sfw"]
+        // Do not override category/direction/expansion: doing so would hide real
+        // persistence bugs (and reset the expansion on the explicit relaunch test).
+        let defaults = ["-AppleLanguages": "(zh-Hans)", "-AppleLocale": "zh_Hans_CN",
+                        "-discover.purity": "sfw"]
+        app.launchArguments = defaults.merging(preferences) { _, requested in requested }
+            .sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }
+        // Real cold startup and public SFW API; no preview-scene bypass.
         app.launch()
         return app
+    }
+
+    private func flatten(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        [node] + node.children.flatMap { flatten($0) }
+    }
+
+    private func assertSwitches(_ controls: [XCUIElement], _ expected: [Bool]) throws {
+        XCTAssertEqual(controls.map { ($0.value as? String) == "1" }, expected,
+                       "Category switches compose and preserve at least one selection")
+    }
+
+    private func rect(_ frame: CGRect) -> [String: Double] {
+        ["x": Double(frame.minX), "y": Double(frame.minY),
+         "width": Double(frame.width), "height": Double(frame.height)]
+    }
+
+    private func attachJSON(_ name: String, _ value: [String: Any]) {
+        do {
+            let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]),
+                                           uniformTypeIdentifier: "public.json")
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        } catch { XCTFail("Cannot attach \(name): \(error)") }
     }
 
     private func id(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
@@ -419,7 +516,8 @@ final class HomeNavigationUITests: XCTestCase {
     }
 
     private func attach(_ name: String, in app: XCUIApplication) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        // XCUIScreen avoids the app-wide AX lookup performed by app.screenshot().
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)

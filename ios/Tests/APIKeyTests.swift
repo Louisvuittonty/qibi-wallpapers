@@ -44,6 +44,101 @@ final class APIKeyTests: XCTestCase {
     }
 
     @MainActor
+    func testEveryPurityCombinationUsesExactBitsAndPaginatesThroughHTTP() async throws {
+        let combinations: [(PurityFilter, String, [String])] = [
+            (.sfw, "100", ["sfw"]), (.sketchyOnly, "010", ["sketchy"]),
+            (.nsfw, "001", ["nsfw"]), (.sfwAndSketchy, "110", ["sfw", "sketchy"]),
+            (.sfwAndNsfw, "101", ["sfw", "nsfw"]),
+            (.sketchyAndNsfw, "011", ["sketchy", "nsfw"]),
+            (.all, "111", ["sfw", "sketchy", "nsfw"])
+        ]
+        for kind in FeedKind.allCases {
+            for (filter, bits, purities) in combinations {
+                let firstIDs = Array(["aaaaaa", "bbbbbb", "cccccc"].prefix(purities.count))
+                let moreIDs = Array(["dddddd", "eeeeee", "ffffff"].prefix(purities.count))
+                let firstRows = zip(firstIDs, purities).map { AuthFixture.wallpaper($0.0, purity: $0.1) }
+                let moreRows = zip(moreIDs, purities).map { AuthFixture.wallpaper($0.0, purity: $0.1) }
+                let first = SearchPage(data: firstRows,
+                    meta: PageMeta(currentPage: 1, lastPage: 2, total: purities.count * 2))
+                let second = SearchPage(data: [firstRows[0]] + moreRows,
+                    meta: PageMeta(currentPage: 2, lastPage: 2, total: purities.count * 2))
+                let firstData = try AuthFixture.searchData(first, perPageAsString: true)
+                let secondData = try AuthFixture.searchData(second, perPageAsString: true)
+                // Synthetic authorized snapshots only; no real keys or images are used.
+                let access = filter.requiresSensitiveAccess
+                    ? APIAccess(apiKey: offlineAPIKey, allowsSensitive: true) : .publicOnly
+                let pages = KeyTestBox<[String]>([])
+                let harness = AuthHTTPHarness { request in
+                    let url = try XCTUnwrap(request.url)
+                    let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+                    let page = try XCTUnwrap(items.first { $0.name == "page" }?.value)
+                    pages.update { $0.append(page) }
+                    XCTAssertEqual(url.host, "wallhaven.cc")
+                    XCTAssertEqual(url.path, "/api/v1/search", "Only JSON metadata may be requested")
+                    XCTAssertEqual(items.count, Set(items.map(\.name)).count)
+                    XCTAssertEqual(items.first { $0.name == "purity" }?.value, bits)
+                    XCTAssertNotEqual(items.first { $0.name == "purity" }?.value, "000")
+                    XCTAssertEqual(items.first { $0.name == "categories" }?.value, "101")
+                    XCTAssertEqual(items.first { $0.name == "sorting" }?.value, kind.apiValue)
+                    XCTAssertEqual(items.first { $0.name == "order" }?.value, kind == .random ? "desc" : "asc")
+                    XCTAssertEqual(items.first { $0.name == "q" }?.value, "+forest &purity=000")
+                    XCTAssertEqual(items.first { $0.name == "topRange" }?.value, kind == .toplist ? "3d" : nil)
+                    XCTAssertEqual(items.first { $0.name == "seed" }?.value, kind == .random ? "seed01" : nil)
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), access.apiKey)
+                    XCTAssertFalse(items.contains { $0.name.lowercased().contains("key") })
+                    guard page == "1" || page == "2" else { throw WallhavenAPIError.invalidParameters }
+                    return (AuthFixture.response(request), page == "1" ? firstData : secondData)
+                }
+                let store = FeedStore(api: harness.api, seedGenerator: { "seed01" })
+                let filters = SearchFilters(category: .generalPeople, purity: filter,
+                                            topRange: .threeDays, order: .ascending)
+                await store.reload(query: "  +forest &purity=000  ", kind: kind, filters: filters, access: access)
+                XCTAssertNil(store.apiError)
+                XCTAssertEqual(store.wallpapers.map(\.id), firstIDs)
+                XCTAssertEqual(store.wallpapers.map(\.purity), purities)
+                XCTAssertTrue(store.hasMore)
+                await store.loadMore()
+                XCTAssertNil(store.apiError)
+                XCTAssertEqual(store.wallpapers.map(\.id), firstIDs + moreIDs)
+                XCTAssertEqual(store.wallpapers.map(\.purity), purities + purities)
+                XCTAssertEqual(store.total, purities.count * 2)
+                XCTAssertFalse(store.hasMore)
+                await store.loadMore()
+                XCTAssertEqual(pages.read(), ["1", "2"], "Exhausted mixed feeds must not request a third page")
+            }
+        }
+    }
+
+    @MainActor
+    func testNewPurityPairsRejectUnselectedOrUnknownPaginationWithoutAdvancing() async {
+        let combinations: [(PurityFilter, String, String)] = [
+            (.sfwAndNsfw, "nsfw", "sketchy"), (.sketchyAndNsfw, "sketchy", "sfw")
+        ]
+        for (filter, permitted, excluded) in combinations {
+            for rejected in [excluded, "unknown"] {
+                let first = AuthFixture.page(purity: permitted, last: 2)
+                let unsafe = AuthFixture.page(["bbbbbb"], purity: rejected, current: 2, last: 2)
+                let second = AuthFixture.page(["aaaaaa", "cccccc"], purity: permitted, current: 2, last: 2)
+                let api = AuthQueueAPI([.success(first), .success(unsafe), .success(second)])
+                let store = FeedStore(api: api)
+                let access = APIAccess(apiKey: offlineAPIKey, allowsSensitive: true)
+                await store.reload(query: "", kind: .latest, filters: SearchFilters(purity: filter), access: access)
+                await store.loadMore()
+                XCTAssertEqual(store.apiError, .unsafeContent)
+                XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa"])
+                XCTAssertTrue(store.hasMore)
+                await store.loadMore()
+                XCTAssertNil(store.apiError)
+                XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "cccccc"])
+                XCTAssertFalse(store.hasMore)
+                let calls = await api.recordedCalls()
+                XCTAssertEqual(calls.map(\.page), [1, 2, 2])
+                XCTAssertTrue(calls.allSatisfy { $0.filters.purity == filter && $0.access == access })
+            }
+        }
+    }
+
+    @MainActor
     func testDiagnosticsUsesOnlyPublicImageAndRedactsAllRequests() async throws {
         let requests = KeyTestBox<[URLRequest]>([])
         let images = KeyTestBox<[URL]>([])
@@ -109,14 +204,18 @@ final class APIKeyTests: XCTestCase {
         try await harness.api.validateAPIKey(offlineAPIKey)
     }
     func testPurityFiltersAreExplicitAndRejectUnknownMetadata() {
-        XCTAssertEqual(PurityFilter.allCases.map(\.apiValue), ["100", "010", "110", "001", "111"])
+        XCTAssertEqual(Set(PurityFilter.allCases.map(\.apiValue)),
+                       Set(["100", "010", "001", "110", "101", "011", "111"]))
+        XCTAssertEqual(PurityFilter.allCases.count, 7)
         XCTAssertEqual(SearchFilters().purity, .sfw)
         XCTAssertFalse(SearchFilters().isActive)
         for filter in PurityFilter.allCases {
             XCTAssertEqual(filter.requiresSensitiveAccess, filter != .sfw)
             XCTAssertEqual(SearchFilters(purity: filter).isActive, filter != .sfw)
-            XCTAssertFalse(filter.includes("unknown"))
-            XCTAssertFalse(filter.includes(""))
+            for unknown in ["unknown", "", "000", "100", "sketchyOnly", "sfwAndNsfw",
+                            "sfw+nsfw", "sfw,nsfw", " sfw", "nsfw ", "sfw\n"] {
+                XCTAssertFalse(filter.includes(unknown), "Only known individual purity metadata is accepted")
+            }
         }
         XCTAssertTrue(PurityFilter.sfw.includes("SFW"))
         XCTAssertFalse(PurityFilter.sfw.includes("sketchy"))
@@ -169,6 +268,79 @@ final class APIKeyTests: XCTestCase {
             }
         }
         XCTAssertEqual(count.read(), 0)
+    }
+
+    @MainActor
+    func testEverySensitiveCombinationRequiresVerifiedOwnKeyAndExplicitConsent() async throws {
+        for filter in PurityFilter.allCases where filter.requiresSensitiveAccess {
+            let validatedKeys = KeyTestBox<[String]>([])
+            let access = AccessStore(secureStore: AuthMemoryKeyStore(key: offlineAPIKey), validator: { key in
+                validatedKeys.update { $0.append(key) }
+            })
+            let count = KeyTestBox(0)
+            let requestedKeys = KeyTestBox<[String]>([])
+            let matching = filter.includes("sfw") ? "sfw" : filter.includes("sketchy") ? "sketchy" : "nsfw"
+            let data = try AuthFixture.searchData(AuthFixture.page(purity: matching))
+            let harness = AuthHTTPHarness { request in
+                count.update { $0 += 1 }
+                requestedKeys.update { $0.append(request.value(forHTTPHeaderField: "X-API-Key") ?? "") }
+                XCTAssertEqual(request.url?.path, "/api/v1/search")
+                let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
+                XCTAssertEqual(items?.first { $0.name == "purity" }?.value, filter.apiValue)
+                return (AuthFixture.response(request), data)
+            }
+            let store = FeedStore(api: harness.api)
+            let filters = SearchFilters(purity: filter)
+            XCTAssertFalse(access.isKeyVerified)
+            access.setSensitiveEnabled(true) // A saved but unverified key cannot grant consent.
+            XCTAssertFalse(access.snapshot.canAccessSensitive)
+            await store.reload(query: "", kind: .latest, filters: filters, access: access.snapshot)
+            XCTAssertEqual(store.apiError, .sensitiveAccessDisabled)
+            XCTAssertEqual(count.read(), 0)
+
+            await access.validateSavedKey()
+            XCTAssertTrue(access.isKeyVerified)
+            XCTAssertFalse(access.snapshot.canAccessSensitive, "Successful verification alone is not consent")
+            await store.reload(query: "", kind: .latest, filters: filters, access: access.snapshot)
+            XCTAssertEqual(store.apiError, .sensitiveAccessDisabled)
+            XCTAssertEqual(count.read(), 0)
+
+            access.setSensitiveEnabled(true)
+            XCTAssertTrue(access.snapshot.canAccessSensitive)
+            await store.reload(query: "", kind: .latest, filters: filters, access: access.snapshot)
+            XCTAssertNil(store.apiError)
+            XCTAssertEqual(store.wallpapers.count, 1)
+            XCTAssertEqual(count.read(), 1)
+
+            access.setSensitiveEnabled(false)
+            await store.reload(query: "", kind: .latest, filters: filters, access: access.snapshot)
+            XCTAssertEqual(store.apiError, .sensitiveAccessDisabled)
+            XCTAssertTrue(store.wallpapers.isEmpty)
+            XCTAssertEqual(count.read(), 1)
+
+            XCTAssertTrue(access.saveKey(replacementAPIKey))
+            access.setSensitiveEnabled(true)
+            XCTAssertFalse(access.isKeyVerified, "A new key must never inherit the previous key's verification")
+            XCTAssertFalse(access.snapshot.canAccessSensitive)
+            await access.validateSavedKey()
+            XCTAssertTrue(access.isKeyVerified)
+            XCTAssertFalse(access.snapshot.canAccessSensitive, "The replacement key also requires fresh explicit consent")
+            await store.reload(query: "", kind: .latest, filters: filters, access: access.snapshot)
+            XCTAssertEqual(store.apiError, .sensitiveAccessDisabled)
+            XCTAssertEqual(count.read(), 1)
+            access.setSensitiveEnabled(true)
+            await store.reload(query: "", kind: .latest, filters: filters, access: access.snapshot)
+            XCTAssertNil(store.apiError)
+            XCTAssertEqual(count.read(), 2)
+            XCTAssertEqual(validatedKeys.read(), [offlineAPIKey, replacementAPIKey])
+            XCTAssertEqual(requestedKeys.read(), [offlineAPIKey, replacementAPIKey])
+
+            XCTAssertTrue(access.removeKey())
+            await store.reload(query: "", kind: .latest, filters: filters, access: access.snapshot)
+            XCTAssertEqual(store.apiError, .missingAPIKey)
+            XCTAssertTrue(store.wallpapers.isEmpty)
+            XCTAssertEqual(count.read(), 2)
+        }
     }
 
     func testExplicitAuthorizedFiltersAcceptOnlyTheirMatchingMetadata() async throws {
@@ -733,6 +905,16 @@ private actor AuthQueueAPI: WallhavenServing {
     }
     func detail(id: String, access: APIAccess) async throws -> Wallpaper { throw WallhavenAPIError.notFound }
     func recordedCalls() -> [Call] { calls }
+}
+
+/// Test-only storage: never invokes the real Keychain or reads external credentials.
+@MainActor
+private final class AuthMemoryKeyStore: APIKeySecureStore {
+    private var key: String?
+    init(key: String?) { self.key = key }
+    func readKey() throws -> String? { key }
+    func saveKey(_ key: String) throws { self.key = key }
+    func deleteKey() throws { key = nil }
 }
 
 /// Non-cooperative completion deliberately exercises generation checks after authorization changes.

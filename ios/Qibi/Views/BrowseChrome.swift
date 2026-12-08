@@ -1,21 +1,47 @@
 import SwiftUI
 
-/// A barely visible dark fade helps the status text. It is not a blurred toolbar
-/// or a card: wall art remains sharp and continuous behind both control rows.
-struct BrowseHeaderBackdrop: View {
-    var body: some View {
-        Rectangle()
-            .fill(Color.black.opacity(0.20))
-            .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0),
-                                       .init(color: .black.opacity(0.60), location: 0.42),
-                                       .init(color: .black.opacity(0.18), location: 0.74),
-                                       .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .ignoresSafeArea(.container, edges: .top)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+/// Keep the entire status/toolbar region in the scroll view's native edge effect.
+/// A pinned Section header only covered its own bounds, leaving the status bar on
+/// a different canvas. safeAreaBar adjusts both the inset and the edge effect.
+private struct BrowseTopBarModifier<Bar: View>: ViewModifier {
+    let bar: Bar
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .safeAreaBar(edge: .top, spacing: 0) {
+                    bar.frame(maxWidth: 1400).frame(maxWidth: .infinity)
+                }
+                .scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    bar.frame(maxWidth: 1400).frame(maxWidth: .infinity)
+                        .background {
+                            // Older systems lack the native progressive edge effect.
+                            // One material spans the bar AND status area; no seam.
+                            if reduceTransparency || contrast == .increased {
+                                Color(uiColor: .systemBackground)
+                                    .ignoresSafeArea(.container, edges: .top)
+                            } else {
+                                Rectangle().fill(.ultraThinMaterial)
+                                    .mask {
+                                        LinearGradient(colors: [.black, .black, .clear],
+                                                       startPoint: .top, endPoint: .bottom)
+                                    }
+                                    .ignoresSafeArea(.container, edges: .top)
+                            }
+                        }
+                }
+        }
+    }
+}
+
+extension View {
+    func qibiBrowseTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        modifier(BrowseTopBarModifier(bar: bar()))
     }
 }
 
@@ -71,7 +97,7 @@ struct BrowsePurityRail: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("筛选方向、类型及分辨率")
+                    .accessibilityLabel("筛选方向和类型")
                     .accessibilityIdentifier("\(id).filters")
                 }
                 .fixedSize(horizontal: true, vertical: false)
@@ -86,7 +112,7 @@ struct BrowsePurityRail: View {
     }
 
     private func purityButton(_ value: PurityFilter, title: String) -> some View {
-        let selected = effective.singleChoice == value
+        let selected = effective.includes(value)
         let locked = value.requiresSensitiveAccess && !canAccessSensitive
         return Button { select(value) } label: {
             HStack(spacing: 3) {
@@ -106,6 +132,8 @@ struct BrowsePurityRail: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(locked ? "\(title)，需要授权" : title)
+        .accessibilityValue(selected ? "已选择" : "未选择")
+        .accessibilityHint(locked ? "需在设置中验证密钥并确认内容授权" : "可组合选择，至少保留一种内容分级")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("\(id).purity.\(value.rawValue)")
     }
