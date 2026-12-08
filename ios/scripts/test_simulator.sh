@@ -14,7 +14,21 @@ done
 mkdir -p logs build
 LOG="$ROOT/logs"
 RESULT="$ROOT/build/TestResults.xcresult"
-trap 'echo "Simulator test failed. Inspect logs/test.log and build/TestResults.xcresult." >&2' ERR
+export_test_attachments() {
+  local status=$?
+  trap - EXIT
+  if [[ -d "$RESULT" ]]; then
+    # Best effort even on test failure; never replace xcodebuild's exit status.
+    set +e
+    xcrun xcresulttool export attachments --path "$RESULT" \
+      --output-path "$LOG/ui-test-attachments" 2>&1 | tee "$LOG/export-ui-attachments.log"
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    echo 'Simulator test failed. Inspect logs/test.log and build/TestResults.xcresult.' >&2
+  fi
+  exit "$status"
+}
+trap export_test_attachments EXIT
 python3 scripts/generate_project.py | tee "$LOG/generate-project-test.log"
 xcodebuild -version | tee "$LOG/xcode-test-version.log"
 xcrun simctl list devices available --json > "$LOG/simulator-devices.json"
@@ -68,5 +82,4 @@ xcodebuild -project Qibi.xcodeproj -scheme Qibi -configuration Debug \
   -maximum-concurrent-test-simulator-destinations 1 \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
   test 2>&1 | tee "$LOG/test.log"
-xcrun xcresulttool export attachments --path "$RESULT" --output-path "$LOG/ui-test-attachments"
 echo "XCTest succeeded. Results: $RESULT"

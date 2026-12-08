@@ -13,6 +13,9 @@ final class HomeNavigationUITests: XCTestCase {
     private enum UIStateError: Error { case unavailable }
     private let sorts = ["random", "latest", "popular", "toplist", "favorites", "views"]
     private let tabLabels = ["首页", "发现", "收藏", "设置"]
+    private let defaultWaitTimeout: TimeInterval = 30
+    private let hittableWaitTimeout: TimeInterval = 60
+    private var diagnosticApp: XCUIApplication?
 
     func testPurityToggleChangesOnlySecondRowWithoutOpeningSortMenu() throws {
         let app = try launchHome()
@@ -148,10 +151,10 @@ final class HomeNavigationUITests: XCTestCase {
             let chip = try revealSort(sort, in: app, strip: strip)
             try tap(chip)
             guard wait("\(sort) must expose the selected accessibility trait", {
-                chip.exists && chip.isSelected
+                chip.isSelected
             }) else { throw UIStateError.unavailable }
-            XCTAssertTrue(chip.isSelected)
-            XCTAssertTrue(chip.label.contains(title), "Unexpected label: \(chip.label)")
+            let label = chip.label
+            XCTAssertTrue(label.contains(title), "Unexpected label: \(label)")
         }
 
         // The existing ranking entry still opens its real time-range menu.
@@ -223,6 +226,7 @@ final class HomeNavigationUITests: XCTestCase {
 
     private func launchHome() throws -> XCUIApplication {
         let app = XCUIApplication()
+        diagnosticApp = app
         // Real public SFW preference only; no test mode, mock feed, API key or preview flags.
         // Never override home.showsPurity, including on the second launch.
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_Hans_CN",
@@ -245,10 +249,13 @@ final class HomeNavigationUITests: XCTestCase {
 
     private func expansion(in app: XCUIApplication) throws -> Expansion {
         let toggle = button("home.togglePurity", in: app)
-        try requireHittable(toggle)
+        // launchHome already checks the arrow's hittability; reading its
+        // state needs only a value query, not another existence/hit-test pair.
+        var observed: Expansion?
         guard wait("Toggle must expose 已展开 or 已收起 as its accessibilityValue", {
-            (toggle.value as? String).flatMap(Expansion.init(rawValue:)) != nil
-        }), let value = toggle.value as? String, let state = Expansion(rawValue: value) else {
+            observed = (toggle.value as? String).flatMap(Expansion.init(rawValue:))
+            return observed != nil
+        }), let state = observed else {
             throw UIStateError.unavailable
         }
         return state
@@ -258,16 +265,18 @@ final class HomeNavigationUITests: XCTestCase {
         let toggle = button("home.togglePurity", in: app)
         let safe = button("home.purity.sfw", in: app)
         let filters = button("home.filters", in: app)
-        guard wait("Second-row visibility must match \(expected.rawValue)", {
-            guard toggle.exists, toggle.value as? String == expected.rawValue else { return false }
-            if expected == .expanded {
-                return safe.exists && safe.isHittable && filters.exists && filters.isHittable
-            }
-            return !safe.exists && !filters.exists
+        guard wait("Toggle value must match \(expected.rawValue)", {
+            toggle.value as? String == expected.rawValue
         }) else { throw UIStateError.unavailable }
-        XCTAssertEqual(toggle.value as? String, expected.rawValue)
         if expected == .expanded {
+            try requireHittable(safe)
+            try requireHittable(filters)
             XCTAssertTrue(safe.isSelected, "Acceptance stays on the public SFW UI preference.")
+        } else {
+            guard wait("Collapsed SFW chip must be absent", { !safe.exists }),
+                  wait("Collapsed filter button must be absent", { !filters.exists }) else {
+                throw UIStateError.unavailable
+            }
         }
     }
 
@@ -319,25 +328,64 @@ final class HomeNavigationUITests: XCTestCase {
     }
 
     private func requireExists(_ element: XCUIElement) throws {
-        guard wait("Required UI element must become accessible", {
+        guard wait("Required UI element must become accessible (existence phase)", {
             element.exists
         }) else { throw UIStateError.unavailable }
     }
 
     private func requireHittable(_ element: XCUIElement) throws {
-        guard wait("Required UI element must become hittable", {
-            element.exists && element.isHittable
-        }) else { throw UIStateError.unavailable }
+        // AX existence can take 3–6s on the Intel runner. Give each remote
+        // property its own budget; existence is not evidence of hittability.
+        try requireExists(element)
+        guard wait("Required UI element must become hittable (hittability phase)", {
+            element.isHittable
+        }, timeout: hittableWaitTimeout) else { throw UIStateError.unavailable }
     }
 
     @discardableResult
-    private func wait(_ message: String, _ condition: @escaping () -> Bool,
-                      timeout: TimeInterval = 8,
+    private func wait(_ message: String, _ condition: () -> Bool,
+                      timeout: TimeInterval? = nil,
                       file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in condition() }, object: nil)
-        let completed = XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
-        if !completed { XCTFail(message, file: file, line: line) }
-        return completed
+        let budget = timeout ?? defaultWaitTimeout
+        let started = ProcessInfo.processInfo.systemUptime
+        let deadline = started + budget
+        // Do not wrap AX calls in an outer XCTWaiter: its deadline can cancel
+        // an in-flight remote query (code 1001) rather than return a UI result.
+        // A query already in flight may finish after this polling budget;
+        // XCTest's own remote-query timeout still applies to that query.
+        while true {
+            if condition() { return true }
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+        }
+        let elapsed = ProcessInfo.processInfo.systemUptime - started
+        attachFailureDiagnostics("\(message)\nBudget: \(budget)s; elapsed: \(elapsed)s")
+        XCTFail("\(message) (budget \(budget)s; elapsed \(elapsed)s; remote query may have timed out)",
+                file: file, line: line)
+        return false
+    }
+
+    private func attachFailureDiagnostics(_ message: String) {
+        // Outside any expired waiter, and screen-based so background/exit
+        // failures also retain what the simulator actually displayed.
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "home-ui-wait-failure"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        var details = message
+        if let app = diagnosticApp {
+            let state = app.state
+            details += "\nApplication state: \(state)"
+            if state == .runningForeground {
+                details += "\n\(app.debugDescription)"
+            } else {
+                details += "\nAX debugDescription unavailable while app is not foreground; no activation attempted."
+            }
+        }
+        let hierarchy = XCTAttachment(string: details)
+        hierarchy.name = "home-ui-wait-failure-debugDescription"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
     }
 }

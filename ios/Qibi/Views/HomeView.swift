@@ -18,6 +18,8 @@ struct HomeView: View {
     @State private var imageRetryEpoch = 0
     @State private var showsFilters = false
     @State private var showsAccessSettings = false
+    @ScaledMetric(relativeTo: .subheadline) private var sortRailHeight: CGFloat = 48
+    @ScaledMetric(relativeTo: .subheadline) private var purityRailHeight: CGFloat = 46
 
     private var preferredFilters: SearchFilters {
         SearchFilters(category: WallpaperCategory(rawValue: categoryRaw) ?? .all,
@@ -101,10 +103,10 @@ struct HomeView: View {
 
     private var homeHeader: some View {
         VStack(spacing: 7) {
-            QibiGlassControls(spacing: 12) {
-                HStack(spacing: 5) {
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        QibiGlassControls(spacing: 12) {
                             HStack(spacing: 4) {
                                 sortChip(.random)
                                 sortChip(.latest)
@@ -113,30 +115,36 @@ struct HomeView: View {
                                 sortChip(.favorites)
                                 sortChip(.views)
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(2)
                         }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .accessibilityIdentifier("home.sortMenu")
-                        .onAppear { proxy.scrollTo(kind.rawValue, anchor: .center) }
-                        .onChange(of: kind) { _, value in proxy.scrollTo(value.rawValue, anchor: .center) }
                     }
-                    Button {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                            showsPurity.toggle()
-                        }
-                    } label: {
-                        Image(systemName: showsPurity ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 20, weight: .semibold))
-                            .frame(width: 46, height: 46)
-                            .qibiGlass(cornerRadius: 24, interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(showsPurity ? "收起内容分级" : "展开内容分级")
-                    .accessibilityValue(showsPurity ? "已展开" : "已收起")
-                    .accessibilityHint("只控制第二排内容分级的显示，不更改排序或筛选")
-                    .accessibilityIdentifier("home.togglePurity")
+                    .frame(height: sortRailHeight)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // Only the vertical feed draws past its viewport. Keep the
+                    // horizontal rail out of the arrow's separate hit region.
+                    .scrollClipDisabled(false)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .accessibilityIdentifier("home.sortMenu")
+                    .onAppear { proxy.scrollTo(kind.rawValue, anchor: .center) }
+                    .onChange(of: kind) { _, value in proxy.scrollTo(value.rawValue, anchor: .center) }
                 }
-                .padding(2)
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        showsPurity.toggle()
+                    }
+                } label: {
+                    Image(systemName: showsPurity ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 20, weight: .semibold))
+                        .frame(width: 46, height: 46)
+                        .qibiGlass(cornerRadius: 24, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .accessibilityLabel(showsPurity ? "收起内容分级" : "展开内容分级")
+                .accessibilityValue(showsPurity ? "已展开" : "已收起")
+                .accessibilityHint("只控制第二排内容分级的显示，不更改排序或筛选")
+                .accessibilityIdentifier("home.togglePurity")
             }
             if showsPurity {
                 purityBar.transition(.opacity.combined(with: .move(edge: .top)))
@@ -155,6 +163,8 @@ struct HomeView: View {
         return Button { kind = item } label: {
             Text(item.title)
                 .font(.system(.subheadline, design: .default).weight(.semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(selected ? Color.primary : Color.secondary)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 44)
@@ -186,11 +196,12 @@ struct HomeView: View {
         } label: {
             HStack(spacing: 5) {
                 VStack(spacing: 1) {
-                    Text("排行榜")
+                    Text("排行榜").lineLimit(1)
                     if kind == .toplist {
-                        Text(range.title).font(.caption2).foregroundStyle(.secondary)
+                        Text(range.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.up.chevron.down").font(.caption2.bold())
             }
             .font(.subheadline.weight(.semibold))
@@ -222,9 +233,12 @@ struct HomeView: View {
                     .accessibilityLabel("筛选方向、类型及分辨率")
                     .accessibilityIdentifier("home.filters")
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(2)
             }
         }
+        .frame(height: purityRailHeight)
+        .scrollClipDisabled(false)
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
         .accessibilityIdentifier("home.purityMenu")
@@ -241,7 +255,10 @@ struct HomeView: View {
                 if value.requiresSensitiveAccess && !access.snapshot.canAccessSensitive {
                     Image(systemName: "lock.fill").font(.system(size: 9))
                 }
-                Text(title).font(.subheadline.weight(.semibold))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(selected ? Color.primary : Color.secondary)
             .padding(.horizontal, 14)
