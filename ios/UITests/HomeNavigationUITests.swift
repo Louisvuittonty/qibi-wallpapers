@@ -109,13 +109,13 @@ final class HomeNavigationUITests: XCTestCase {
                       "No reset, content-settings or advanced button in the content area")
         try assertSwitches(switches, [true, true, true])
         try selected(options[0], "initial all directions")
-        switches[0].tap()
+        try tapCategorySwitch(switches[0])
         try assertSwitches(switches, [false, true, true])
-        switches[1].tap()
+        try tapCategorySwitch(switches[1])
         try assertSwitches(switches, [false, false, true])
-        switches[2].tap()
+        try tapCategorySwitch(switches[2])
         try assertSwitches(switches, [false, false, true]) // Cannot disable the last category.
-        switches[0].tap()
+        try tapCategorySwitch(switches[0])
         try assertSwitches(switches, [true, false, true])
         options[1].tap()
         try selected(options[1], "landscape draft")
@@ -124,7 +124,7 @@ final class HomeNavigationUITests: XCTestCase {
         try selected(options[1], "persisted landscape")
         try assertSwitches(switches, [true, false, true])
         attach("home-filters-direction", in: app)
-        switches[1].tap()
+        try tapCategorySwitch(switches[1])
         options[2].tap()
         try tap(cancel, "cancel changed draft")
         try tap(filters, "reopen after cancellation")
@@ -392,9 +392,17 @@ final class HomeNavigationUITests: XCTestCase {
         return node.children.flatMap { categoryControls(in: $0) }
     }
 
+    private func tapCategorySwitch(_ row: XCUIElement) throws {
+        // The row's semantic AX frame spans label + empty space + UISwitch;
+        // a midpoint tap can hit the empty gap instead of the native control.
+        let native = row.switches.firstMatch
+        try tap(native.exists ? native : row, "native category switch")
+    }
+
     private func assertSwitches(_ controls: [XCUIElement], _ expected: [Bool]) throws {
-        XCTAssertEqual(controls.map { ($0.value as? String) == "1" }, expected,
-                       "Category switches compose and preserve at least one selection")
+        try expect("Category switches compose and preserve at least one selection") {
+            controls.map { ($0.value as? String) == "1" } == expected
+        }
     }
 
     private func rect(_ frame: CGRect) -> [String: Double] {
