@@ -31,6 +31,8 @@ GROUPS = {
     'purity-model': (240, 120, ('QibiTests/RankingTests', 'QibiTests/AccessStoreTests')),
     'home-scroll': (420, 180, (UI + 'testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls',)),
     'home-dark': (480, 240, (UI + 'testDarkPinnedSortButtonsSurviveScrollAndTabReturn',)),
+    'home-startup': (540, 300, (UI + 'testHomeSortingSurvivesRepeatedColdLaunchAndForeground',)),
+    'preview-transition': (540, 300, (UI + 'testSlowPreviewCanScrollToRelatedWithoutLoadingBarAndKeepsActionsAligned',)),
     'discovery': (540, 300, (UI + 'testDiscoveryRowsAndThemeCollectionLoadBeyondFirstPage',)),
     'filters': (480, 240, (UI + 'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue',)),
     'purity-ui': (480, 240, (UI + 'testLockedPurityRequiresAuthorization',)),
@@ -43,7 +45,7 @@ GROUPS = {
 }
 # Authorization remains an alias for existing local callers, not a duplicate in all.
 GROUPS['authorization'] = GROUPS['purity-ui']
-VISUAL = {'home-scroll', 'home-dark', 'discovery', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
+VISUAL = {'home-scroll', 'home-dark', 'home-startup', 'preview-transition', 'discovery', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
 args = sys.argv[1:] or ['all']
 previews = args == ['all', '--previews']
 if not previews and args != ['all'] and (any(x not in GROUPS for x in args) or len(set(args)) != len(args)):

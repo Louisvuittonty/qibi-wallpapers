@@ -17,6 +17,15 @@ actor ImagePipeline {
 
     func image(for url: URL, maxPixel: CGFloat = 900) async throws -> UIImage {
         try Task.checkCancellation()
+        #if DEBUG && targetEnvironment(simulator)
+        if PresentationFixture.enabled, url.host == PresentationFixture.host {
+            if PresentationFixture.holdsOriginal, url.path.hasPrefix("/original/") {
+                // Long enough to swipe, inspect and return while it is still loading.
+                try await Task.sleep(for: .seconds(300))
+            }
+            return await PresentationFixture.image(for: url)
+        }
+        #endif
         let requested = maxPixel.isFinite ? maxPixel : 900
         let pixels = Int(min(max(requested, 128), 4096).rounded(.up))
         let key = "\(pixels)|\(url.absoluteString)" as NSString

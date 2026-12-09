@@ -89,6 +89,9 @@ actor WallhavenAPI: WallhavenServing {
             configuration.httpCookieStorage = nil
             configuration.urlCredentialStorage = nil
             configuration.urlCache = nil
+            #if DEBUG && targetEnvironment(simulator)
+            if PresentationFixture.enabled { configuration.protocolClasses = [PresentationFixtureProtocol.self] }
+            #endif
             self.session = URLSession(configuration: configuration,
                                       delegate: APIHTTPSRedirectDelegate(), delegateQueue: nil)
         }

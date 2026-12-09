@@ -10,6 +10,8 @@ struct ZoomableImageView: View {
     let cropRatio: CGFloat?
     let mirrored: Bool
     let givesVerticalSwipesToShelf: Bool
+    let imageBlurRadius: CGFloat
+    let showsStatus: Bool
     let onImageReady: (Bool) -> Void
     @State private var image: UIImage?
     @State private var errorMessage: String?
@@ -18,13 +20,16 @@ struct ZoomableImageView: View {
     @State private var activeRequest = UUID()
 
     init(url: URL, maxPixel: CGFloat = 3200, framingRequest: Int, cropRatio: CGFloat?,
-         mirrored: Bool, givesVerticalSwipesToShelf: Bool, onImageReady: @escaping (Bool) -> Void) {
+         mirrored: Bool, givesVerticalSwipesToShelf: Bool, imageBlurRadius: CGFloat,
+         showsStatus: Bool, onImageReady: @escaping (Bool) -> Void) {
         self.url = url
         self.maxPixel = maxPixel
         self.framingRequest = framingRequest
         self.cropRatio = cropRatio
         self.mirrored = mirrored
         self.givesVerticalSwipesToShelf = givesVerticalSwipesToShelf
+        self.imageBlurRadius = imageBlurRadius
+        self.showsStatus = showsStatus
         self.onImageReady = onImageReady
     }
 
@@ -37,13 +42,25 @@ struct ZoomableImageView: View {
                     ZoomScrollContainer(image: image, framingRequest: framingRequest,
                                         cropRatio: cropRatio, mirrored: mirrored,
                                         givesVerticalSwipesToShelf: givesVerticalSwipesToShelf)
-                } else if isLoading {
+                        .blur(radius: imageBlurRadius, opaque: false)
+                } else if showsStatus && isLoading {
                     VStack(spacing: 12) {
                         ProgressView().tint(.white)
-                        Text("正在加载高清预览…").font(.callout)
+                        Text("正在加载高清预览…")
+                            .font(.callout)
+                            .multilineTextAlignment(.center)
                     }
                     .foregroundStyle(.white.opacity(0.8))
-                } else {
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: 280)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("正在加载高清预览…")
+                    .accessibilityIdentifier("detail.previewLoading")
+                    .allowsHitTesting(false)
+                    .transition(.identity)
+                } else if showsStatus {
                     VStack(spacing: 14) {
                         Image(systemName: "photo.badge.exclamationmark").font(.largeTitle)
                             .accessibilityHidden(true)

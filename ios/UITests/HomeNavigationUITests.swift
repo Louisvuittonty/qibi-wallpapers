@@ -1,6 +1,6 @@
 import XCTest
 
-/// Real iOS 26 UI, public SFW network data only; never inject keys or sensitive images.
+/// Real iOS 26 UI. Public SFW data or an explicit offline simulator fixture; never use real keys.
 /// Full-screen screenshots and AX geometry are evidence, not a material/visual approval.
 @MainActor
 final class HomeNavigationUITests: XCTestCase {
@@ -140,8 +140,30 @@ final class HomeNavigationUITests: XCTestCase {
         try checkPinnedMenus(appearance: "2", suffix: "-dark")
     }
 
+    func testHomeSortingSurvivesRepeatedColdLaunchAndForeground() throws {
+        let app = launch(preferences: ["-appearance": "1", "-discover.sort": "latest"],
+                         extraArguments: ["--qibi-test-presentation"])
+        let latest = sort("latest", in: app)
+        for launchIndex in 1...3 {
+            try ready(latest, "sorting button after cold launch \(launchIndex)")
+            try selected(latest, "stored sorting after cold launch \(launchIndex)")
+            try ready(app.buttons["home.togglePurity"].firstMatch, "adjacent arrow remains usable")
+            attach("home-sort-cold-\(launchIndex)", in: app)
+            if launchIndex < 3 {
+                app.terminate()
+                app.launch()
+            }
+        }
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        try ready(latest, "real sorting button after background and foreground")
+        try selected(latest, "same sorting after returning to the foreground")
+        attach("home-sort-foreground", in: app)
+    }
+
     private func checkPinnedMenus(appearance: String, suffix: String) throws {
-        let app = launch(preferences: ["-appearance": appearance, "-discover.sort": "latest"])
+        let app = launch(preferences: ["-appearance": appearance, "-discover.sort": "latest", "-home.showsPurity": "YES"],
+                         extraArguments: ["--qibi-test-presentation"])
         let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
         let sortRail = app.scrollViews["home.sortMenu"].firstMatch
         let purityRail = app.scrollViews["home.purityMenu"].firstMatch
@@ -160,11 +182,19 @@ final class HomeNavigationUITests: XCTestCase {
         let beforeSort = sortRail.frame
         let beforePurity = purityRail.frame
         let beforeFeed = feed.frame
+        try requireFullDock(in: app)
         XCTAssertGreaterThan(beforeSort.width, 200,
                              "The top sorting menu must receive the remaining header width, not collapse to zero")
         attach("home-before-scroll-glass-rails" + suffix, in: app)
-        // A real upward drag within the feed. No scene flag or pre-scrolled screenshot.
-        feed.swipeUp(velocity: .slow)
+        // Drag through a wallpaper column rather than the transparent centre
+        // gutter of this two-column masonry grid. Coordinates are viewport-relative.
+        let gestureStart = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.75))
+        let gestureEnd = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.22))
+        gestureStart.press(forDuration: 0.02, thenDragTo: gestureEnd, withVelocity: .fast, thenHoldForDuration: 0)
+        try expect("A real vertical swipe must move the wallpaper under the pinned header") {
+            !card.exists || card.frame.midY < beforeCard.midY - 24
+        }
+        try requireFullDock(in: app)
         try ready(sortRail, "sort rail after scrolling")
         try ready(purityRail, "purity rail after scrolling")
         let afterSort = sortRail.frame
@@ -177,7 +207,7 @@ final class HomeNavigationUITests: XCTestCase {
         attach("home-scrolled-glass-rails" + suffix, in: app)
         attachJSON("home-scroll" + suffix + "-geometry", [
             "source": "live-public-SFW; no key; no sensitive images; no screenshot reconstruction",
-            "gesture": "home.wallpaperScroll.swipeUp(slow)", "cardID": cardID,
+            "gesture": "viewport-relative upward drag through the left wallpaper column", "cardID": cardID,
             "screen": rect(app.frame), "beforeFeed": rect(beforeFeed), "afterFeed": rect(afterFeed),
             "beforeSort": rect(beforeSort), "afterSort": rect(afterSort),
             "beforePurity": rect(beforePurity), "afterPurity": rect(afterPurity),
@@ -294,6 +324,47 @@ final class HomeNavigationUITests: XCTestCase {
         try tap(entry.buttons["search.history.delete.\(query)"].firstMatch, "delete the submitted history row")
         try expect("Removed history must no longer expose the submitted row") { !history.exists }
         XCTAssertEqual(field.value as? String, query, "Deleting a history entry must not erase the draft")
+    }
+
+    func testSlowPreviewCanScrollToRelatedWithoutLoadingBarAndKeepsActionsAligned() throws {
+        let app = launch(extraArguments: ["--qibi-test-presentation", "--qibi-test-hold-original"])
+        let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        try tap(feed.buttons["wallpaper.qa0000"].firstMatch, "fixture wallpaper with a pending original")
+        let loading = id("detail.previewLoading", in: app)
+        try visible(loading, "compact loading state while original is pending")
+        XCTAssertGreaterThan(loading.frame.width, 0)
+        XCTAssertLessThanOrEqual(loading.frame.width, min(280, app.frame.width - 24))
+        XCTAssertFalse(app.buttons["detail.zoom"].firstMatch.exists, "The original has not loaded")
+        attach("detail-slow-preview-before", in: app)
+
+        let gallery = app.scrollViews["detail.galleryScroll"].firstMatch
+        try ready(gallery, "wallpaper and related gallery")
+        gallery.swipeUp(velocity: .fast)
+        try ready(app.buttons["detail.related.qa0100"].firstMatch, "first related card after an upward swipe")
+        try expect("No preview loading strip stays above the related grid") { !loading.exists }
+        attach("detail-slow-preview-related", in: app)
+        gallery.swipeDown(velocity: .fast)
+        try visible(loading, "the unchanged loading state returns to the preview")
+        attach("detail-slow-preview-return", in: app)
+
+        let more = app.buttons["detail.more"].firstMatch
+        try tap(more, "open more actions")
+        let report = app.buttons["detail.report"].firstMatch
+        let block = app.buttons["detail.block"].firstMatch
+        try ready(report, "report row")
+        try ready(block, "block row")
+        let reportFrame = report.frame, blockFrame = block.frame
+        XCTAssertEqual(reportFrame.minX, blockFrame.minX, accuracy: 1)
+        XCTAssertEqual(reportFrame.width, blockFrame.width, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(reportFrame.height, 43)
+        XCTAssertGreaterThanOrEqual(blockFrame.height, 43)
+        XCTAssertLessThan(reportFrame.midY, blockFrame.midY)
+        attach("detail-slow-preview-aligned-actions", in: app)
+        try tap(report, "open report confirmation without sending a report")
+        try tap(app.alerts.buttons["取消"].firstMatch, "cancel report")
+        try tap(more, "reopen more actions")
+        try tap(block, "open block confirmation without blocking")
+        try tap(app.alerts.buttons["取消"].firstMatch, "cancel block")
     }
 
     func testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed() async throws {
@@ -436,17 +507,20 @@ final class HomeNavigationUITests: XCTestCase {
         try selected(home, "restored home tab")
     }
 
-    private func launch(preferences: [String: String] = [:]) -> XCUIApplication {
+    private func requireFullDock(in app: XCUIApplication) throws {
+        for index in tabs.indices { try ready(tab(index, in: app), "persistent bottom tab \(tabs[index])") }
+        try ready(searchTab(in: app), "persistent independent search button")
+    }
+
+    private func launch(preferences: [String: String] = [:], extraArguments: [String] = []) -> XCUIApplication {
         // Never collect a global AX tree or relaunch the app as failure diagnostics.
         continueAfterFailure = false
         let app = XCUIApplication()
-        // Do not override category/direction/expansion: doing so would hide real
-        // persistence bugs (and reset the expansion on the explicit relaunch test).
+        // Do not override category/direction/expansion unless the test requests it.
         let defaults = ["-AppleLanguages": "(zh-Hans)", "-AppleLocale": "zh_Hans_CN",
                         "-discover.purity": "sfw"]
         app.launchArguments = defaults.merging(preferences) { _, requested in requested }
-            .sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }
-        // Real cold startup and public SFW API; no preview-scene bypass.
+            .sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] } + extraArguments
         app.launch()
         return app
     }
@@ -521,10 +595,14 @@ final class HomeNavigationUITests: XCTestCase {
                 let sourceID = String(raw.dropFirst("wallpaper.".count))
                 var url = URLComponents()
                 url.scheme = "https"; url.host = "wallhaven.cc"; url.path = "/api/v1/search"
-                url.queryItems = [("q", "like:\(sourceID)"), ("purity", "100"), ("categories", "111"),
-                                  ("sorting", "favorites"), ("order", "desc")].map { URLQueryItem(name: $0.0, value: $0.1) }
+                url.queryItems = [("categories", "111"), ("purity", "100"), ("sorting", "favorites"),
+                                  ("order", "desc"), ("page", "1"), ("q", "like:\(sourceID)")]
+                    .map { URLQueryItem(name: $0.0, value: $0.1) }
                 guard let address = url.url else { throw MissingUI.contract }
-                let (data, response) = try await session.data(from: address)
+                var request = URLRequest(url: address)
+                request.setValue("application/json", forHTTPHeaderField: "Accept")
+                request.setValue("Qibi/1.3.4 (Unofficial Wallhaven client)", forHTTPHeaderField: "User-Agent")
+                let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count <= 2_000_000,
                       let document = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let hits = document["data"] as? [[String: Any]] else {

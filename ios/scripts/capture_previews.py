@@ -16,6 +16,13 @@ import hashlib
 import struct
 
 EVIDENCE = {
+    'home-startup': {'testHomeSortingSurvivesRepeatedColdLaunchAndForeground': (
+        'home-sort-cold-1', 'home-sort-cold-2', 'home-sort-cold-3', 'home-sort-foreground',
+    )},
+    'preview-transition': {'testSlowPreviewCanScrollToRelatedWithoutLoadingBarAndKeepsActionsAligned': (
+        'detail-slow-preview-before', 'detail-slow-preview-related', 'detail-slow-preview-return',
+        'detail-slow-preview-aligned-actions',
+    )},
     'home-controls': {
         'testHomeSortRailAndRankingRange': ('home-sort-rail-leading', 'home-sort-rail-trailing', 'home-toplist-range-menu'),
     },

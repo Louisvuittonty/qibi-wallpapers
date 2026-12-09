@@ -10,6 +10,7 @@ struct WallpaperDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ScaledMetric(relativeTo: .subheadline) private var menuIconWidth: CGFloat = 24
     @StateObject private var photoSaver = PhotoSaver()
     @Namespace private var scrollSpace
 
@@ -187,14 +188,15 @@ struct WallpaperDetailView: View {
                 ZStack(alignment: .top) {
                     ZoomableImageView(url: current.path, framingRequest: framingRequest,
                                       cropRatio: crop.ratio(for: layout.size), mirrored: mirrored,
-                                      givesVerticalSwipesToShelf: true) { previewReady = $0 }
+                                      givesVerticalSwipesToShelf: true,
+                                      imageBlurRadius: reduceTransparency ? 0 : progress * 19,
+                                      showsStatus: scrollOffset < 24 && panel == nil) { previewReady = $0 }
                         .id(current.path)
                         .overlay {
                             Color.black.opacity(previewDim)
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                         .frame(width: layout.size.width, height: layout.size.height)
-                        .blur(radius: reduceTransparency ? 0 : progress * 19, opaque: true)
                         .overlay {
                             // Preserve the wallpaper's colors behind the results, with contrast for small text.
                             Color.black.opacity(Double(progress) * (reduceTransparency ? 0.82 : 0.16))
@@ -515,11 +517,17 @@ struct WallpaperDetailView: View {
     }
 
     private func menuRow(_ title: String, _ symbol: String) -> some View {
-        Label(title, systemImage: symbol)
-            .font(.subheadline)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(.horizontal, 9)
-            .contentShape(Rectangle())
+        HStack(spacing: 9) {
+            Image(systemName: symbol)
+                .frame(width: menuIconWidth, alignment: .center)
+                .accessibilityHidden(true)
+            Text(title)
+                .multilineTextAlignment(.leading)
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 9)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private var cropPanel: some View {

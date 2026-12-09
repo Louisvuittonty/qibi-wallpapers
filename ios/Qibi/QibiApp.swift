@@ -119,7 +119,7 @@ private struct RootView: View {
         .onSubmit(of: .search) { submitSearch(nativeSearchText.wrappedValue) }
         .tabViewSearchActivation(.automatic)
         .searchToolbarBehavior(searchPath.isEmpty ? .automatic : .minimize)
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabBarMinimizeBehavior(.never)
     }
 
     private var nativeSelection: Binding<NativeSelection> {
