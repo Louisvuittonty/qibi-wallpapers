@@ -63,7 +63,8 @@ mkdir -p "$STAGING/Payload"
 ditto --norsrc --noextattr --noqtn "$APP" "$STAGING/Payload/Qibi.app"
 PACKAGE="$STAGING/Qibi_1.3.4_unsigned.ipa"
 (cd "$STAGING" && ditto -c -k --norsrc --noextattr --noqtn --keepParent Payload "$PACKAGE")
-python3 scripts/verify_ipa.py "$PACKAGE" | tee "$LOG/verify-ipa.log"
+EXPECTED_BUILD="$(python3 -c 'import json, sys; print(next(item["buildSettings"]["CURRENT_PROJECT_VERSION"] for item in json.load(open(sys.argv[1])) if item["target"] == "Qibi"))' "$LOG/build-settings.json")"
+python3 scripts/verify_ipa.py "$PACKAGE" --build "$EXPECTED_BUILD" | tee "$LOG/verify-ipa.log"
 mv "$PACKAGE" "$IPA"
 (cd "$ROOT/dist" && shasum -a 256 Qibi_1.3.4_unsigned.ipa > Qibi_1.3.4_unsigned.ipa.sha256
  shasum -a 256 -c Qibi_1.3.4_unsigned.ipa.sha256) | tee "$LOG/sha256.log"

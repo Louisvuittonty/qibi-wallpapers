@@ -12,7 +12,7 @@ on:
         description: Simulator validation scope (the device candidate is packaged independently)
         type: choice
         default: full
-        options: [full, filters, content, presentation, feed, feed-ui, touch-preview, touch-ui, random-dock, continuity, continuity-ui, retained-motion, retained-tablet]
+        options: [full, filters, content, presentation, feed, feed-ui, touch-preview, touch-ui, random-dock, continuity, continuity-ui, retained-motion, retained-tablet, device-preview]
 
 permissions:
   contents: read
@@ -45,6 +45,7 @@ jobs:
           || inputs.focus == 'filters' && '{"include":[{"label":"test-filters","batches":"filters","job_minutes":38,"test_minutes":30},{"label":"test-purity-home","batches":"purity-ui","job_minutes":38,"test_minutes":30}]}'
           || '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-scroll","batches":"home-scroll","job_minutes":38,"test_minutes":30},{"label":"test-filters","batches":"filters","job_minutes":38,"test_minutes":30},{"label":"test-purity-home","batches":"purity-ui","job_minutes":38,"test_minutes":30},{"label":"test-purity-collection","batches":"collection-purity","job_minutes":38,"test_minutes":30},{"label":"test-regressions","batches":"home-controls search detail navigation settings","job_minutes":70,"test_minutes":62}]}')
           || '{"include":[{"label":"build","batches":"all","job_minutes":95,"test_minutes":75}]}') }}
+    if: inputs.focus != 'device-preview'
     # build11 on Intel spent ~6m before the first test and 149s in app launch.
     # Use Apple Silicon for ALL real UI jobs, not only the old interactions job.
     runs-on: macos-15

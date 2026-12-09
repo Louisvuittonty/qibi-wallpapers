@@ -2,6 +2,7 @@
 """Validate the final, unsigned device IPA without third-party packages."""
 import argparse
 import plistlib
+import re
 import stat
 import struct
 from pathlib import Path, PurePosixPath
@@ -57,7 +58,8 @@ def macho(data, executable=False):
         require(entry and text, "Missing executable entry point or text segment")
 
 
-def verify(path):
+def verify(path, expected_build):
+    require(re.fullmatch(r"[1-9][0-9]{0,17}", expected_build) is not None, "Invalid expected build number")
     require(path.is_file(), f"IPA does not exist: {path}")
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
@@ -81,7 +83,7 @@ def verify(path):
         info = plistlib.loads(archive.read(prefix + "Info.plist"))
         expected = {"CFBundleIdentifier": "io.github.louisvuittonty.qibi", "CFBundleDisplayName": "栖壁",
                     "CFBundleExecutable": "Qibi", "CFBundlePackageType": "APPL",
-                    "CFBundleShortVersionString": "1.3.4", "CFBundleVersion": "20", "MinimumOSVersion": "17.0"}
+                    "CFBundleShortVersionString": "1.3.4", "CFBundleVersion": expected_build, "MinimumOSVersion": "17.0"}
         for key, value in expected.items():
             require(info.get(key) == value, f"Unexpected {key}: {info.get(key)!r}")
         require(info.get("UIDeviceFamily") == [1, 2], "Expected iPhone and iPad support")
@@ -114,7 +116,15 @@ def verify(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ipa", type=Path)
+    parser.add_argument("--build", help="expected CFBundleVersion (defaults to the checked-out Xcode project)")
+    args = parser.parse_args()
     try:
-        verify(parser.parse_args().ipa)
+        expected = args.build
+        if expected is None:
+            project = Path(__file__).resolve().parents[1] / "Qibi.xcodeproj/project.pbxproj"
+            builds = set(re.findall(r'CURRENT_PROJECT_VERSION\s*=\s*"?([0-9]+)"?\s*;', project.read_text()))
+            require(len(builds) == 1, "Could not determine the project build number; pass --build")
+            expected = builds.pop()
+        verify(args.ipa, expected)
     except (ValueError, OSError, KeyError, struct.error, zipfile.BadZipFile, plistlib.InvalidFileException) as error:
         raise SystemExit(f"IPA verification failed: {error}")
