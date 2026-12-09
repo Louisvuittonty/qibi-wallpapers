@@ -40,8 +40,11 @@ final class HomeSwipeMotion {
 
     func beginIfNeeded(at index: Int) -> (index: Int, position: CGFloat) {
         if let drag { return drag }
+        // A fast second swipe begins from the previous swipe's intended sort,
+        // not the stale one still committed while the first swipe settles.
+        let intendedIndex = settle.map { Int($0.to) } ?? index
         stopAnimation()
-        let start = (index: index, position: currentPosition(fallback: index))
+        let start = (index: intendedIndex, position: currentPosition(fallback: index))
         drag = start
         #if DEBUG && targetEnvironment(simulator)
         trackOrigin = trackX

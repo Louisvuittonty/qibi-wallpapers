@@ -47,4 +47,5 @@ final class CollectionBrowsingSession: ObservableObject, Identifiable {
 @MainActor
 final class FeedViewportPosition {
     var offset: CGFloat = 0
+    var width: CGFloat = 0
 }

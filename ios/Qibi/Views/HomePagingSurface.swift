@@ -96,8 +96,8 @@ struct HomePagingSurface<Content: View>: View {
     }
 
     private func snapBack() {
-        guard motion.isTracking else { return }
-        motion.finish(at: selectedIndex, immediately: reduceMotion)
+        guard let index = motion.dragIndex else { return }
+        motion.finish(at: index, immediately: reduceMotion) { selection = sorts[index] }
     }
 }
 

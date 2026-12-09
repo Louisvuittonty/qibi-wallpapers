@@ -213,9 +213,13 @@ final class HomeSortRailController: UIViewController {
         let center = a.midX + (b.midX - a.midX) * fraction
         let width = a.width + (b.width - a.width) * fraction
         let limit = max(0, scroll.contentSize.width - lastWidth)
-        func railOffset(_ rect: CGRect) -> CGFloat { min(limit, max(0, rect.midX - lastWidth / 2)) }
-        let aOffset = railOffset(a), bOffset = railOffset(b)
-        let offset = aOffset + (bOffset - aOffset) * fraction
+        // Keep the previous rail position until the interpolated capsule would
+        // be clipped. Continually centering it cancels the visible movement.
+        let from = min(limit, max(0, scroll.contentOffset.x))
+        let minimum = max(0, center + width / 2 + 4 - lastWidth)
+        let maximum = min(limit, center - width / 2 - 4)
+        let offset = minimum < maximum ? min(maximum, max(minimum, from)) :
+            min(limit, max(0, center - lastWidth / 2))
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)

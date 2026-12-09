@@ -65,10 +65,6 @@ private struct RootView: View {
     @AppStorage("search.history") private var searchHistory = "[]"
     @State private var showsSearch: Bool
     @State private var searchDraft = ""
-    // Editing from the minimized results toolbar must not erase the committed
-    // query that the search root will show when the user goes back.
-    @State private var resultSearchDraft = ""
-    @State private var nativeSearchPresented = false
     @State private var searchResult: CollectionBrowsingSession?
 
     init() {
@@ -87,7 +83,6 @@ private struct RootView: View {
             .onChange(of: access.revision) { _, revision in
                 homeFeed.discardStaleAuthorization(keeping: revision)
                 if searchResult?.authorizationRevision != revision { discardSearchResult() }
-                nativeSearchPresented = false
             }
             .task { await access.restoreSavedAccessIfNeeded() }
             .onChange(of: scenePhase) { _, phase in
@@ -119,16 +114,14 @@ private struct RootView: View {
                 }
                 .accessibilityIdentifier("navigation.tab.\(tab.rawValue)")
             }
+            // Keep the native tab bar and independent glyph. The field belongs
+            // to the landing page so it cannot replace the other tabs in results.
             Tab(value: NativeSelection.search, role: .search) {
-                searchStack(usesNativeField: true)
+                searchStack(usesNativeDock: true)
             }
             .accessibilityIdentifier("navigation.search")
         }
         .tabViewStyle(.tabBarOnly)
-        .searchable(text: nativeSearchText, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
-        .onSubmit(of: .search) { submitSearch(nativeSearchText.wrappedValue) }
-        .tabViewSearchActivation(.automatic)
-        .searchToolbarBehavior(searchResult == nil ? .automatic : .minimize)
         .tabBarMinimizeBehavior(.never)
     }
 
@@ -138,24 +131,9 @@ private struct RootView: View {
             case .root(let tab):
                 activateRoot(tab)
             case .search:
-                // Selecting the role reveals the field but does not focus it.
+                // Reselect the retained tab without focusing the input.
                 showsSearch = true
             }
-        })
-    }
-
-    private var nativeSearchText: Binding<String> {
-        Binding(get: { searchResult == nil ? searchDraft : resultSearchDraft }, set: { text in
-            guard showsSearch else { return }
-            if searchResult == nil { searchDraft = text } else { resultSearchDraft = text }
-        })
-    }
-
-    private var nativeSearchPresentation: Binding<Bool> {
-        Binding(get: { nativeSearchPresented }, set: { presented in
-            guard showsSearch else { return }
-            // Focus can change during the push. It is not a request to pop.
-            nativeSearchPresented = presented
         })
     }
 
@@ -166,34 +144,32 @@ private struct RootView: View {
                     .tabItem { Label(tab.title, systemImage: tab.symbol) }
                     .tag(NativeSelection.root(tab))
             }
-            searchStack(usesNativeField: false)
+            searchStack(usesNativeDock: false)
                 .tabItem { Label("搜索", systemImage: "magnifyingglass") }
                 .tag(NativeSelection.search)
         }
         .toolbar(.hidden, for: .tabBar)
     }
 
-    private func searchStack(usesNativeField: Bool) -> some View {
+    private func searchStack(usesNativeDock: Bool) -> some View {
         NavigationStack {
-            // Entry and results are two states of one search root. Native
-            // keyboard submission must not push a second system header.
+            // Entry and results are two states of one search root, never a second header.
             Group {
                 if let result = searchResult, result.authorizationRevision == access.revision {
                     WallpaperCollectionView(title: result.query, query: result.query, style: .search,
                                             session: result, isActive: showsSearch, backFromSearch: closeSearchResults)
                         .safeAreaInset(edge: .bottom, spacing: 0) {
-                            if !usesNativeField { floatingDock }
+                            if !usesNativeDock { floatingDock }
                         }
                         .id(result.id)
                 } else {
                     WallpaperSearchView(draft: $searchDraft, historyJSON: $searchHistory,
-                                        usesNativeField: usesNativeField,
-                                        isNativeFieldActive: showsSearch,
+                                        usesNativeDock: usesNativeDock, isActive: showsSearch,
                                         submit: submitSearch, close: leaveSearch)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .toolbar(usesNativeField ? .automatic : .hidden, for: .tabBar)
+            .toolbar(usesNativeDock ? .automatic : .hidden, for: .tabBar)
         }
         .id(access.revision)
     }
@@ -201,20 +177,15 @@ private struct RootView: View {
     private func submitSearch(_ value: String) {
         let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard showsSearch, !query.isEmpty else { return }
-        // Capture the term before dismissing native editing. An empty field
-        // write during dismissal can only affect its own draft, not the route.
-        nativeSearchPresented = false
         if let updated = WallpaperSearchHistory.record(query, in: searchHistory) { searchHistory = updated }
         searchDraft = query
         if searchResult?.query != query || searchResult?.authorizationRevision != access.revision {
             discardSearchResult()
             searchResult = CollectionBrowsingSession(query: query, authorizationRevision: access.revision)
         }
-        resultSearchDraft = ""
     }
 
     private func closeSearchResults() {
-        nativeSearchPresented = false
         if let route = searchResult { searchDraft = route.query }
         discardSearchResult()
     }
@@ -223,7 +194,6 @@ private struct RootView: View {
         let old = searchResult
         searchResult = nil
         old?.discard()
-        resultSearchDraft = ""
     }
 
     private func leaveSearch() { activateRoot(selectedTab) }
@@ -232,9 +202,7 @@ private struct RootView: View {
         if showsSearch {
             // Changing roots is not the search screen's explicit back action.
             showsSearch = false
-            nativeSearchPresented = false
-            resultSearchDraft = ""
-            searchResult?.suspend()
+                    searchResult?.suspend()
         }
         selectedTab = tab
     }

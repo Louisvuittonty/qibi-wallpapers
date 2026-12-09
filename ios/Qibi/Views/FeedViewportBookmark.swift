@@ -82,9 +82,15 @@ struct FeedViewportBookmark: UIViewRepresentable {
         }
 
         private func remember() {
-            guard active, pendingOffset == nil, let scroll, scroll.contentSize.height > 0,
+            guard active, let scroll, scroll.contentSize.height > 0,
                   let feed, feed.pageRevision > 0 else { return }
+            if pendingOffset != nil {
+                guard scroll.isDragging else { return }
+                // An intentional drag always takes over an unreachable restore.
+                finishRestoring()
+            }
             position.offset = max(0, scroll.contentOffset.y + scroll.adjustedContentInset.top)
+            position.width = scroll.bounds.width
             guard scroll.isDragging, let action = onUserScroll else { return }
             onUserScroll = nil
             // Avoid changing the SwiftUI footer during a UIKit layout callback.
@@ -104,12 +110,20 @@ struct FeedViewportBookmark: UIViewRepresentable {
             guard active, let y = pendingOffset, let scroll, scroll.bounds.height > 0,
                   scroll.contentSize.height > 0 else { return }
             let top = -scroll.adjustedContentInset.top
-            let bottom = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+            let bottom = max(top, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+            let sameWidth = position.width <= 0 || abs(position.width - scroll.bounds.width) < 1
+            // SwiftUI can first report a short placeholder extent on remount.
+            // Wait for the cached grid before clamping an offset at the same width.
+            guard !sameWidth || top + y <= bottom + 1 else { return }
+            finishRestoring()
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: min(top + y, bottom)), animated: false)
+            remember()
+        }
+
+        private func finishRestoring() {
             pendingOffset = nil
             sizeObserver?.invalidate()
             sizeObserver = nil
-            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: min(top + y, max(top, bottom))), animated: false)
-            remember()
         }
     }
 }
