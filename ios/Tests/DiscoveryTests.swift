@@ -15,7 +15,7 @@ final class DiscoveryTests: XCTestCase {
     }
 
     @MainActor
-    func testEveryPreviewUsesPopularDefaultSFWFiltersAndPublicAccess() async throws {
+    func testEveryPreviewUsesFavoritesDefaultSFWFiltersAndPublicAccess() async throws {
         let page = try discoveryPage(ids: ["aaaaaa"])
         let responses = Dictionary(uniqueKeysWithValues: DiscoveryTopic.allCases.map {
             ($0.query, [Result<SearchPage, WallhavenAPIError>.success(page)])
@@ -28,7 +28,7 @@ final class DiscoveryTests: XCTestCase {
         let calls = await api.recordedCalls()
         XCTAssertEqual(calls.map(\.query), DiscoveryTopic.allCases.map(\.query))
         for call in calls {
-            XCTAssertEqual(call.kind, .popular)
+            XCTAssertEqual(call.kind, .favorites)
             XCTAssertEqual(call.filters, SearchFilters())
             XCTAssertEqual(call.filters.purity, .sfw)
             XCTAssertEqual(call.filters.purity.apiValue, "100")
@@ -54,6 +54,114 @@ final class DiscoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testPreviewPaginationAccumulatesUniqueIDsAndStopsAtLastPage() async throws {
+        let first = try discoveryPage(ids: ["aaaaaa", "aaaaaa", "bbbbbb"], current: 1, last: 2)
+        let second = try discoveryPage(ids: ["bbbbbb", "cccccc", "cccccc"], current: 2, last: 2)
+        let api = DiscoveryTestAPI(["space": [.success(first), .success(second)]])
+        let store = DiscoveryStore(api: api)
+
+        await store.loadMore(.space)
+        let beforeAppearance = await api.recordedCalls()
+        XCTAssertTrue(beforeAppearance.isEmpty)
+        XCTAssertEqual(store.preview(for: .space).phase, .idle)
+        XCTAssertFalse(store.preview(for: .space).hasMore)
+
+        await store.loadIfNeeded(.space)
+        XCTAssertEqual(store.preview(for: .space).wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+        XCTAssertEqual(store.preview(for: .space).phase, .loaded)
+        XCTAssertTrue(store.preview(for: .space).hasMore)
+        for _ in 0..<3 { await store.loadIfNeeded(.space) }
+        let firstPageCalls = await api.recordedCalls()
+        XCTAssertEqual(firstPageCalls.map(\.page), [1], "Appearance must not request the next page")
+
+        await store.loadMore(.space)
+        XCTAssertEqual(store.preview(for: .space).wallpapers.map(\.id), ["aaaaaa", "bbbbbb", "cccccc"])
+        XCTAssertEqual(store.preview(for: .space).phase, .loaded)
+        XCTAssertFalse(store.preview(for: .space).hasMore)
+        XCTAssertNil(store.preview(for: .space).errorMessage)
+        XCTAssertNil(store.preview(for: .space).apiError)
+        for _ in 0..<3 {
+            await store.loadMore(.space)
+            await store.loadIfNeeded(.space)
+        }
+        let calls = await api.recordedCalls()
+        XCTAssertEqual(calls.map(\.query), ["space", "space"])
+        XCTAssertEqual(calls.map(\.page), [1, 2], "Never request a page beyond lastPage")
+        XCTAssertEqual(calls.map(\.kind), [.favorites, .favorites])
+        XCTAssertEqual(store.preview(for: .photography).phase, .idle)
+    }
+
+    @MainActor
+    func testNextPageFailureKeepsResultsAndRetryRequestsSamePageWithoutAppearanceRetry() async throws {
+        let first = try discoveryPage(ids: ["aaaaaa", "bbbbbb"], current: 1, last: 2)
+        let second = try discoveryPage(ids: ["bbbbbb", "cccccc"], current: 2, last: 2)
+        let api = DiscoveryTestAPI(["space": [
+            .success(first), .failure(.rateLimited(retryAfter: 90)), .success(second)
+        ]])
+        let store = DiscoveryStore(api: api)
+        await store.loadIfNeeded(.space)
+        await store.loadMore(.space)
+        XCTAssertEqual(store.preview(for: .space).wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+        XCTAssertEqual(store.preview(for: .space).phase, .failed)
+        XCTAssertEqual(store.preview(for: .space).apiError, .rateLimited(retryAfter: 90))
+        XCTAssertNotNil(store.preview(for: .space).errorMessage)
+        XCTAssertTrue(store.preview(for: .space).hasMore)
+
+        for _ in 0..<5 { await store.loadIfNeeded(.space) }
+        await store.refresh(visibleTopics: [])
+        await store.loadIfNeeded(.space)
+        let beforeRetry = await api.recordedCalls()
+        XCTAssertEqual(beforeRetry.map(\.page), [1, 2])
+        XCTAssertEqual(store.preview(for: .space).phase, .failed)
+        XCTAssertEqual(store.preview(for: .space).apiError, .rateLimited(retryAfter: 90))
+
+        await store.retry(.space)
+        XCTAssertEqual(store.preview(for: .space).wallpapers.map(\.id), ["aaaaaa", "bbbbbb", "cccccc"])
+        XCTAssertEqual(store.preview(for: .space).phase, .loaded)
+        XCTAssertNil(store.preview(for: .space).errorMessage)
+        XCTAssertNil(store.preview(for: .space).apiError)
+        XCTAssertFalse(store.preview(for: .space).hasMore)
+        let calls = await api.recordedCalls()
+        XCTAssertEqual(calls.map(\.query), ["space", "space", "space"])
+        XCTAssertEqual(calls.map(\.page), [1, 2, 2], "Retry must neither skip page 2 nor reload page 1")
+    }
+
+    @MainActor
+    func testRetryWithSuccessfulPartialPreviewLoadsNextPage() async throws {
+        let api = DiscoveryTestAPI(["space": [
+            .success(try discoveryPage(ids: ["aaaaaa"], current: 1, last: 2)),
+            .success(try discoveryPage(ids: ["bbbbbb"], current: 2, last: 2))
+        ]])
+        let store = DiscoveryStore(api: api)
+        await store.loadIfNeeded(.space)
+        XCTAssertEqual(store.preview(for: .space).phase, .loaded)
+        XCTAssertTrue(store.preview(for: .space).hasMore)
+        await store.retry(.space)
+        XCTAssertEqual(store.preview(for: .space).wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+        XCTAssertEqual(store.preview(for: .space).phase, .loaded)
+        XCTAssertFalse(store.preview(for: .space).hasMore)
+        let calls = await api.recordedCalls()
+        XCTAssertEqual(calls.map(\.page), [1, 2])
+    }
+
+    @MainActor
+    func testRetryAfterLastPageReloadsFirstPageInsteadOfAppending() async throws {
+        let api = DiscoveryTestAPI(["space": [
+            .success(try discoveryPage(ids: ["aaaaaa"])),
+            .success(try discoveryPage(ids: ["bbbbbb"]))
+        ]])
+        let store = DiscoveryStore(api: api)
+        await store.loadIfNeeded(.space)
+        XCTAssertFalse(store.preview(for: .space).hasMore)
+        await store.retry(.space)
+        XCTAssertEqual(store.preview(for: .space).wallpapers.map(\.id), ["bbbbbb"])
+        XCTAssertEqual(store.preview(for: .space).phase, .loaded)
+        XCTAssertFalse(store.preview(for: .space).hasMore)
+        let calls = await api.recordedCalls()
+        XCTAssertEqual(calls.map(\.page), [1, 1])
+    }
+
+    @MainActor
     func testEmptyPreviewIsCachedUntilExplicitRetry() async throws {
         let api = DiscoveryTestAPI(["ocean": [
             .success(try discoveryPage(ids: [])), .success(try discoveryPage(ids: ["bbbbbb"]))
@@ -69,6 +177,8 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(store.preview(for: .ocean).wallpapers.map(\.id), ["bbbbbb"])
         let retriedCalls = await api.recordedCalls()
         XCTAssertEqual(retriedCalls.count, 2)
+        XCTAssertEqual(retriedCalls.map(\.page), [1, 1])
+        XCTAssertFalse(store.preview(for: .ocean).hasMore)
     }
 
     @MainActor
@@ -120,6 +230,47 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertTrue(store.preview(for: .space).wallpapers.isEmpty)
         XCTAssertEqual(store.preview(for: .space).apiError, .unsafeContent)
         XCTAssertEqual(store.preview(for: .space).phase, .failed)
+    }
+
+    @MainActor
+    func testPaginationAndRetryRejectMixedUnsafePagesWithoutRelaxingPublicSFWAccess() async throws {
+        for purity in ["sketchy", "nsfw", "unknown"] {
+            let first = try discoveryPage(ids: ["aaaaaa"], current: 1, last: 2)
+            let safe = try discoveryPage(ids: ["bbbbbb"], current: 2, last: 2)
+            let unsafe = try discoveryPage(ids: ["cccccc"], current: 2, last: 2, purity: purity)
+            let mixed = SearchPage(data: safe.data + unsafe.data, meta: safe.meta)
+            let api = DiscoveryTestAPI(["space": [.success(first), .success(mixed), .success(safe)]])
+            let store = DiscoveryStore(api: api)
+            await store.loadIfNeeded(.space)
+            await store.loadMore(.space)
+            XCTAssertEqual(store.preview(for: .space).wallpapers.map(\.id), ["aaaaaa"], purity)
+            XCTAssertEqual(store.preview(for: .space).phase, .failed, purity)
+            XCTAssertEqual(store.preview(for: .space).apiError, .unsafeContent, purity)
+            XCTAssertNotNil(store.preview(for: .space).errorMessage, purity)
+            XCTAssertTrue(store.preview(for: .space).hasMore, purity)
+            await store.loadIfNeeded(.space)
+            let beforeRetry = await api.recordedCalls()
+            XCTAssertEqual(beforeRetry.map(\.page), [1, 2], purity)
+
+            await store.retry(.space)
+            XCTAssertEqual(store.preview(for: .space).wallpapers.map(\.id), ["aaaaaa", "bbbbbb"], purity)
+            XCTAssertEqual(store.preview(for: .space).phase, .loaded, purity)
+            XCTAssertNil(store.preview(for: .space).errorMessage, purity)
+            XCTAssertNil(store.preview(for: .space).apiError, purity)
+            XCTAssertFalse(store.preview(for: .space).hasMore, purity)
+            let calls = await api.recordedCalls()
+            XCTAssertEqual(calls.map(\.page), [1, 2, 2], purity)
+            for call in calls {
+                XCTAssertEqual(call.kind, .favorites, purity)
+                XCTAssertEqual(call.filters, SearchFilters(), purity)
+                XCTAssertEqual(call.filters.purity, .sfw, purity)
+                XCTAssertEqual(call.filters.purity.apiValue, "100", purity)
+                XCTAssertEqual(call.access, .publicOnly, purity)
+                XCTAssertNil(call.access.apiKey, purity)
+                XCTAssertFalse(call.access.canAccessSensitive, purity)
+                XCTAssertNil(call.seed, purity)
+            }
+        }
     }
 
     @MainActor
@@ -177,7 +328,8 @@ final class DiscoveryTests: XCTestCase {
     }
 }
 
-private func discoveryPage(ids: [String], purity: String = "sfw") throws -> SearchPage {
+private func discoveryPage(ids: [String], current: Int = 1, last: Int? = nil,
+                           purity: String = "sfw") throws -> SearchPage {
     let items = ids.map { id -> [String: Any] in
         ["id": id, "purity": purity,
          "path": "https://w.wallhaven.cc/full/aa/wallhaven-\(id).jpg",
@@ -187,8 +339,8 @@ private func discoveryPage(ids: [String], purity: String = "sfw") throws -> Sear
     }
     let json = try JSONSerialization.data(withJSONObject: [
         "data": items,
-        "meta": ["current_page": 1, "last_page": ids.isEmpty ? 0 : 1,
-                 "per_page": 24, "total": ids.count]
+        "meta": ["current_page": current, "last_page": last ?? (ids.isEmpty ? 0 : 1),
+                 "per_page": 24, "total": max(ids.count, (last ?? 0) * 24)]
     ])
     return try JSONDecoder().decode(SearchPage.self, from: json)
 }

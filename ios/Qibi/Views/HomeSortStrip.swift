@@ -14,27 +14,35 @@ struct HomeSortStrip: View {
     @ScaledMetric(relativeTo: .footnote) private var trackHeight: CGFloat = 44
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                QibiGlassControls(spacing: 0) {
-                    HStack(spacing: 15) {
-                        ForEach(FeedKind.allCases) { item in sortControl(item).id(item) }
+        GeometryReader { viewport in
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    QibiGlassControls(spacing: 0) {
+                        HStack(spacing: 15) {
+                            ForEach(FeedKind.allCases) { item in sortControl(item).id(item) }
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(height: trackHeight)
                     }
-                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(height: trackHeight)
                 }
-            }
-            .frame(height: trackHeight)
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollClipDisabled(false)
-            .accessibilityIdentifier("home.sortMenu")
-            .onAppear { proxy.scrollTo(selected, anchor: .center) }
-            .onChange(of: selected) { _, value in
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) {
-                    proxy.scrollTo(value, anchor: .center)
+                .frame(width: viewport.size.width, height: trackHeight)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollClipDisabled(false)
+                .accessibilityIdentifier("home.sortMenu")
+                // safeAreaBar can initially propose a zero-width viewport. Do not
+                // scroll an unresolved glass container and leave every item clipped.
+                .onChange(of: viewport.size.width, initial: true) { _, width in
+                    if width > 0 { proxy.scrollTo(selected, anchor: .center) }
+                }
+                .onChange(of: selected) { _, value in
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) {
+                        proxy.scrollTo(value, anchor: .center)
+                    }
                 }
             }
         }
-        .frame(minHeight: 44)
+        .frame(height: max(44, trackHeight))
     }
 
     @ViewBuilder private func sortControl(_ item: FeedKind) -> some View {

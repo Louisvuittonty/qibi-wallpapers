@@ -125,12 +125,39 @@ struct ThemedDiscoverView: View {
             if !wallpapers.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 10) {
-                        ForEach(Array(wallpapers.prefix(10))) { wallpaper in
+                        ForEach(wallpapers) { wallpaper in
                             wallpaperLink(wallpaper, topic: topic, metrics: metrics)
+                        }
+                        if preview.hasMore {
+                            Button {
+                                Task { await discovery.retry(topic) }
+                            } label: {
+                                VStack(spacing: 8) {
+                                    if preview.isLoading { ProgressView() }
+                                    Text(preview.isLoading ? "正在加载…" : preview.errorMessage == nil ? "加载更多" : "重试加载")
+                                        .font(.footnote)
+                                }
+                                .frame(width: metrics.wallpaper.width, height: metrics.wallpaper.height)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(preview.isLoading)
+                            .accessibilityIdentifier("discover.more.\(topic.id)")
+                            .id(preview.pageRevision)
+                            .onAppear {
+                                // The footer is inside LazyHStack: only reaching the
+                                // row's trailing edge may request another page.
+                                guard visibleTopics.contains(topic), !preview.isLoading,
+                                      preview.errorMessage == nil else { return }
+                                Task { await discovery.loadMore(topic) }
+                            }
                         }
                     }
                     .scrollTargetLayout()
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(topic.title)主题预览")
+                .accessibilityValue("\(wallpapers.count)")
+                .accessibilityIdentifier("discover.row.\(topic.id)")
                 .contentMargins(.horizontal, metrics.inset, for: .scrollContent)
                 .frame(height: metrics.wallpaper.height)
                 if preview.isLoading {

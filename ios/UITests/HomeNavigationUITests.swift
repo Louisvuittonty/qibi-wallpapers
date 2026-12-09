@@ -133,13 +133,24 @@ final class HomeNavigationUITests: XCTestCase {
     }
 
     func testPinnedGlassMenuRailsStayAvailableWhenWallpaperFeedScrolls() throws {
-        let app = launch()
+        try checkPinnedMenus(appearance: "1", suffix: "")
+    }
+
+    func testDarkPinnedSortButtonsSurviveScrollAndTabReturn() throws {
+        try checkPinnedMenus(appearance: "2", suffix: "-dark")
+    }
+
+    private func checkPinnedMenus(appearance: String, suffix: String) throws {
+        let app = launch(preferences: ["-appearance": appearance, "-discover.sort": "latest"])
         let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
         let sortRail = app.scrollViews["home.sortMenu"].firstMatch
         let purityRail = app.scrollViews["home.purityMenu"].firstMatch
         try ready(feed, "wallpaper feed")
         try ready(sortRail, "pinned sort rail")
         try ready(purityRail, "pinned purity rail")
+        let latest = sort("latest", in: app)
+        try ready(latest, "a real visible sorting button, not just an empty scroll-view frame")
+        XCTAssertGreaterThan(latest.frame.width, 44)
         let first = feed.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "wallpaper.")).firstMatch
         try visible(first, "public SFW wallpaper metadata", timeout: 35)
         try ready(first, "public SFW wallpaper")
@@ -149,7 +160,9 @@ final class HomeNavigationUITests: XCTestCase {
         let beforeSort = sortRail.frame
         let beforePurity = purityRail.frame
         let beforeFeed = feed.frame
-        attach("home-before-scroll-glass-rails", in: app)
+        XCTAssertGreaterThan(beforeSort.width, 200,
+                             "The top sorting menu must receive the remaining header width, not collapse to zero")
+        attach("home-before-scroll-glass-rails" + suffix, in: app)
         // A real upward drag within the feed. No scene flag or pre-scrolled screenshot.
         feed.swipeUp(velocity: .slow)
         try ready(sortRail, "sort rail after scrolling")
@@ -158,8 +171,11 @@ final class HomeNavigationUITests: XCTestCase {
         let afterPurity = purityRail.frame
         let afterFeed = feed.frame
         let afterCard = card.exists ? card.frame : .null
-        attach("home-scrolled-glass-rails", in: app)
-        attachJSON("home-scroll-geometry", [
+        XCTAssertGreaterThan(afterSort.width, 200,
+                             "The top sorting menu must remain visible after a vertical feed swipe")
+        try ready(latest, "real sorting button after scrolling")
+        attach("home-scrolled-glass-rails" + suffix, in: app)
+        attachJSON("home-scroll" + suffix + "-geometry", [
             "source": "live-public-SFW; no key; no sensitive images; no screenshot reconstruction",
             "gesture": "home.wallpaperScroll.swipeUp(slow)", "cardID": cardID,
             "screen": rect(app.frame), "beforeFeed": rect(beforeFeed), "afterFeed": rect(afterFeed),
@@ -174,6 +190,16 @@ final class HomeNavigationUITests: XCTestCase {
                       "The same wallpaper must actually move upward under the pinned controls")
         XCTAssertEqual(afterFeed.minY, beforeFeed.minY, accuracy: 2, "Only the content, not the viewport, scrolls")
         XCTAssertEqual(afterFeed.width, beforeFeed.width, accuracy: 2)
+        if appearance == "2" {
+            try tap(tab(3, in: app), "settings before returning to the dark home")
+            try tap(tab(0, in: app), "return to dark home")
+            try ready(latest, "sorting button remains visible after a tab round trip")
+            let random = sort("random", in: app)
+            try reveal(random, on: sortRail, towardTrailing: false)
+            try tap(random, "visible random sort after returning home")
+            try selected(random, "random actually selected")
+            attach("home-dark-sort-after-tab-return", in: app)
+        }
         // Native safeAreaBar's AX viewport may start below the status bar even
         // when UIScrollView draws beneath it. Do not mistake AX bounds for pixels:
         // the unmodified full-screen before/after images are the visual gate.
@@ -297,6 +323,15 @@ final class HomeNavigationUITests: XCTestCase {
         try ready(relatedCard, "similar wallpaper card reachable after the upward swipe")
         XCTAssertFalse(zoom.isHittable, "The up-swipe exposes the shelf instead of the hero controls")
         attach("detail-related-wallpapers", in: app)
+        let gallery = app.scrollViews["detail.galleryScroll"].firstMatch
+        for _ in 0..<12 {
+            if (Int(related.value as? String ?? "") ?? 0) > 24 { break }
+            gallery.swipeUp(velocity: .fast)
+        }
+        try expect("The real similar-wallpaper shelf loads beyond the first API page", timeout: 40) {
+            (Int(related.value as? String ?? "") ?? 0) > 24
+        }
+        attach("detail-related-second-page", in: app)
 
         let panel = id("detail.infoPanel", in: app)
         try tap(info, "open information popover")
@@ -354,6 +389,39 @@ final class HomeNavigationUITests: XCTestCase {
         attach("favorites-root", in: app)
         try tap(home, "return to home tab")
         try selected(home, "restored home tab")
+    }
+
+    func testDiscoveryRowsAndThemeCollectionLoadBeyondFirstPage() throws {
+        let app = launch()
+        try tap(tab(1, in: app), "discovery tab")
+        let row = app.scrollViews["discover.row.space"].firstMatch
+        try visible(row, "loaded space preview", timeout: 40)
+        try expect("Space row displays every item from page one, not a ten-item prefix", timeout: 35) {
+            (Int(row.value as? String ?? "") ?? 0) >= 24
+        }
+        attach("discover-space-first-page", in: app)
+        for _ in 0..<14 {
+            if (Int(row.value as? String ?? "") ?? 0) > 24 { break }
+            row.swipeLeft(velocity: .fast)
+        }
+        try expect("The horizontal space preview fetches the real second page", timeout: 40) {
+            (Int(row.value as? String ?? "") ?? 0) > 24
+        }
+        attach("discover-space-row-second-page", in: app)
+        try tap(app.buttons["discover.seeAll.space"].firstMatch, "see all space")
+        try checkCollection("太空", in: app)
+        let collection = app.scrollViews["collection.screen"].firstMatch
+        try expect("Full theme collection loads a first page", timeout: 40) {
+            (Int(collection.value as? String ?? "") ?? 0) >= 24
+        }
+        for _ in 0..<12 {
+            if (Int(collection.value as? String ?? "") ?? 0) > 24 { break }
+            collection.swipeUp(velocity: .fast)
+        }
+        try expect("Full theme collection is not capped at the tiny hot subset", timeout: 40) {
+            (Int(collection.value as? String ?? "") ?? 0) > 24
+        }
+        attach("discover-space-collection-second-page", in: app)
     }
 
     func testSettingsTabShowsAppearanceAndReturnsHome() throws {
@@ -454,7 +522,7 @@ final class HomeNavigationUITests: XCTestCase {
                 var url = URLComponents()
                 url.scheme = "https"; url.host = "wallhaven.cc"; url.path = "/api/v1/search"
                 url.queryItems = [("q", "like:\(sourceID)"), ("purity", "100"), ("categories", "111"),
-                                  ("sorting", "hot"), ("order", "desc")].map { URLQueryItem(name: $0.0, value: $0.1) }
+                                  ("sorting", "favorites"), ("order", "desc")].map { URLQueryItem(name: $0.0, value: $0.1) }
                 guard let address = url.url else { throw MissingUI.contract }
                 let (data, response) = try await session.data(from: address)
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count <= 2_000_000,
@@ -463,7 +531,12 @@ final class HomeNavigationUITests: XCTestCase {
                     XCTFail("Cannot verify live public similar-wallpaper prerequisite")
                     throw MissingUI.contract
                 }
-                if hits.contains(where: { ($0["purity"] as? String) == "sfw" && ($0["id"] as? String).map { $0 != sourceID } == true }) {
+                let meta = document["meta"] as? [String: Any]
+                if (meta?["last_page"] as? Int ?? 0) > 1,
+                   hits.contains(where: { ($0["purity"] as? String) == "sfw" && ($0["id"] as? String).map { $0 != sourceID } == true }) {
+                    attachJSON("detail-live-query-prerequisite", ["sourceID": sourceID, "sorting": "favorites",
+                                                                  "total": meta?["total"] as? Int ?? 0,
+                                                                  "lastPage": meta?["last_page"] as? Int ?? 0])
                     return app.buttons[raw].firstMatch
                 }
             }

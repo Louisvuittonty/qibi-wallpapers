@@ -12,6 +12,8 @@ final class DiscoveryStore: ObservableObject {
         var phase: Phase = .idle
         var errorMessage: String?
         var apiError: WallhavenAPIError?
+        var hasMore = false
+        var pageRevision = 0
 
         var isLoading: Bool { phase == .loading }
     }
@@ -43,7 +45,19 @@ final class DiscoveryStore: ObservableObject {
 
     /// Retry is always a deliberate user action; there are no retry timers.
     func retry(_ topic: DiscoveryTopic) async {
-        await startRequest(for: topic).value
+        if let feed = feeds[topic], !feed.wallpapers.isEmpty, feed.hasMore {
+            await startPagination(for: topic, feed: feed).value
+        } else {
+            await startRequest(for: topic).value
+        }
+    }
+
+    /// Fetch the next page only when the user reaches the end of a horizontal preview.
+    func loadMore(_ topic: DiscoveryTopic) async {
+        guard preview(for: topic).phase == .loaded,
+              preview(for: topic).errorMessage == nil,
+              let feed = feeds[topic] else { return }
+        await startPagination(for: topic, feed: feed).value
     }
 
     /// Reload visible previews only. Successful offscreen previews become stale
@@ -70,6 +84,32 @@ final class DiscoveryStore: ObservableObject {
         refreshTask = nil
     }
 
+    private func startPagination(for topic: DiscoveryTopic, feed: FeedStore) -> Task<Void, Never> {
+        if let request = requests[topic] { return request }
+        guard feed.hasMore else { return Task { @MainActor in } }
+        var state = preview(for: topic)
+        state.phase = .loading
+        state.errorMessage = nil
+        state.apiError = nil
+        previews[topic] = state
+
+        let request = Task { @MainActor [weak self] in
+            await feed.loadMore()
+            guard let self else { return }
+            var result = self.preview(for: topic)
+            result.wallpapers = feed.wallpapers.filter { $0.isSFW && APIAccess.publicOnly.canView($0) }
+            result.errorMessage = feed.errorMessage
+            result.apiError = feed.apiError
+            result.hasMore = feed.hasMore
+            result.pageRevision = feed.pageRevision
+            result.phase = feed.errorMessage == nil ? .loaded : .failed
+            self.previews[topic] = result
+            self.requests[topic] = nil
+        }
+        requests[topic] = request
+        return request
+    }
+
     private func startRequest(for topic: DiscoveryTopic) -> Task<Void, Never> {
         if let request = requests[topic] { return request }
         let feed: FeedStore
@@ -89,7 +129,7 @@ final class DiscoveryStore: ObservableObject {
         // switch may cancel SwiftUI's waiter without cancelling useful work or
         // turning it into a second request when the tab becomes visible again.
         let request = Task { @MainActor [weak self] in
-            await feed.reload(query: topic.query, kind: .popular,
+            await feed.reload(query: topic.query, kind: .favorites,
                               filters: .init(), access: .publicOnly)
             guard let self else { return }
             var result = Preview()
@@ -98,6 +138,8 @@ final class DiscoveryStore: ObservableObject {
             result.wallpapers = feed.wallpapers.filter { $0.isSFW && APIAccess.publicOnly.canView($0) }
             result.errorMessage = feed.errorMessage
             result.apiError = feed.apiError
+            result.hasMore = feed.hasMore
+            result.pageRevision = feed.pageRevision
             result.phase = feed.errorMessage == nil ? .loaded : .failed
             self.previews[topic] = result
             self.requests[topic] = nil

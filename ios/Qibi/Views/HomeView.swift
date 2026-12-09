@@ -105,6 +105,8 @@ struct HomeView: View {
         VStack(spacing: 13) {
             HStack(spacing: 8) {
                 HomeSortStrip(selected: kind, period: range, select: chooseSort, selectPeriod: { range = $0 })
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
                 Button {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showsPurity.toggle() }
                 } label: {
@@ -283,6 +285,7 @@ struct WallpaperFeedResults: View {
                     }
                     .disabled(feed.isLoading)
                     .accessibilityIdentifier("feed.loadMore")
+                    .id(feed.pageRevision)
                     .onAppear {
                         if !feed.isLoading && feed.errorMessage == nil {
                             Task { await paginate() }

@@ -19,6 +19,13 @@ EVIDENCE = {
     'home-controls': {
         'testHomeSortRailAndRankingRange': ('home-sort-rail-leading', 'home-sort-rail-trailing', 'home-toplist-range-menu'),
     },
+    'home-dark': {'testDarkPinnedSortButtonsSurviveScrollAndTabReturn': (
+        'home-before-scroll-glass-rails-dark', 'home-scrolled-glass-rails-dark',
+        'home-scroll-dark-geometry', 'home-dark-sort-after-tab-return',
+    )},
+    'discovery': {'testDiscoveryRowsAndThemeCollectionLoadBeyondFirstPage': (
+        'discover-space-first-page', 'discover-space-row-second-page', 'discover-space-collection-second-page',
+    )},
     'filters': {'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue': (
         'home-filters-minimal', 'home-filters-direction',
     )},
@@ -35,7 +42,7 @@ EVIDENCE = {
         'search-native-entry', 'search-results-nature', 'search-retained-history',
     )},
     'detail': {'testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed': (
-        'detail-immersive-wallpaper', 'detail-related-wallpapers', 'detail-information-panel', 'detail-report-block-menu',
+        'detail-immersive-wallpaper', 'detail-related-wallpapers', 'detail-related-second-page', 'detail-information-panel', 'detail-report-block-menu',
     )},
     'navigation': {'testNativeTabLensAndDiscoveryCollection': (
         'navigation-drag-before', 'navigation-drag-after', 'discover-space-collection', 'favorites-root',

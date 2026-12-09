@@ -27,6 +27,24 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(values["apikey"])
     }
 
+    func testFullTopicFavoritesSortingDoesNotChangePopularHotSorting() throws {
+        for (kind, sorting) in [(FeedKind.favorites, "favorites"), (.popular, "hot")] {
+            let url = try WallhavenAPI.buildSearchURL(query: "space", kind: kind,
+                                                       filters: SearchFilters(), page: 2)
+            let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            let values = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map {
+                ($0.name, $0.value ?? "")
+            })
+            XCTAssertEqual(values["q"], "space")
+            XCTAssertEqual(values["sorting"], sorting)
+            XCTAssertEqual(values["page"], "2")
+            XCTAssertEqual(values["purity"], "100")
+            XCTAssertNil(values["apikey"])
+            XCTAssertNil(values["topRange"])
+            XCTAssertNil(values["seed"])
+        }
+    }
+
     func testDefaultAndRandomURLsAndInvalidParameters() throws {
         let latest = try WallhavenAPI.buildSearchURL(query: " \n", kind: .latest, filters: SearchFilters())
         let items = try XCTUnwrap(URLComponents(url: latest, resolvingAgainstBaseURL: false)?.queryItems)
@@ -218,6 +236,105 @@ final class CoreTests: XCTestCase {
         await store.loadMore()
         let finalCalls = await api.recordedCalls()
         XCTAssertEqual(finalCalls.count, 2)
+    }
+
+    @MainActor
+    func testFeedDuplicateOnlyPageAdvancesRevisionAndCanLoadThirdPage() async throws {
+        let first = try makePage(["aaaaaa", "bbbbbb"], current: 1, last: 3)
+        let duplicateOnly = try makePage(["bbbbbb", "aaaaaa", "bbbbbb"], current: 2, last: 3)
+        let third = try makePage(["bbbbbb", "cccccc"], current: 3, last: 3)
+        let api = QueueAPI([.success(first), .success(duplicateOnly), .success(third)])
+        let store = FeedStore(api: api)
+        XCTAssertEqual(store.pageRevision, 0)
+        await store.reload(query: "nature", kind: .favorites, filters: SearchFilters())
+        XCTAssertEqual(store.pageRevision, 1)
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+        XCTAssertTrue(store.hasMore)
+
+        await store.loadMore()
+        XCTAssertEqual(store.pageRevision, 2, "An accepted all-duplicate page must still advance pagination")
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+        XCTAssertTrue(store.hasMore, "A nonempty duplicate page is not the end of the feed")
+        XCTAssertNil(store.errorMessage)
+        XCTAssertNil(store.apiError)
+        XCTAssertFalse(store.isLoading)
+
+        await store.loadMore()
+        XCTAssertEqual(store.pageRevision, 3)
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "bbbbbb", "cccccc"])
+        XCTAssertFalse(store.hasMore)
+        await store.loadMore()
+        XCTAssertEqual(store.pageRevision, 3)
+        let calls = await api.recordedCalls()
+        XCTAssertEqual(calls.map(\.page), [1, 2, 3])
+        XCTAssertEqual(calls.map(\.query), ["nature", "nature", "nature"])
+    }
+
+    @MainActor
+    func testFeedFailedNextPageKeepsRevisionAndRetriesSamePage() async throws {
+        for error in [WallhavenAPIError.offline, .rateLimited(retryAfter: 90)] {
+            let first = try makePage(["aaaaaa", "bbbbbb"], current: 1, last: 2)
+            let second = try makePage(["bbbbbb", "cccccc"], current: 2, last: 2)
+            let api = QueueAPI([.success(first), .failure(error), .success(second)])
+            let store = FeedStore(api: api)
+            await store.reload(query: "nature", kind: .favorites, filters: SearchFilters())
+            XCTAssertEqual(store.pageRevision, 1)
+            await store.loadMore()
+            XCTAssertEqual(store.pageRevision, 1, "A failed page must not advance the revision")
+            XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+            XCTAssertEqual(store.apiError, error)
+            XCTAssertNotNil(store.errorMessage)
+            XCTAssertTrue(store.hasMore)
+            XCTAssertFalse(store.isLoading)
+            let failedCalls = await api.recordedCalls()
+            XCTAssertEqual(failedCalls.map(\.page), [1, 2])
+
+            await store.loadMore()
+            XCTAssertEqual(store.pageRevision, 2)
+            XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "bbbbbb", "cccccc"])
+            XCTAssertNil(store.errorMessage)
+            XCTAssertNil(store.apiError)
+            XCTAssertFalse(store.hasMore)
+            let calls = await api.recordedCalls()
+            XCTAssertEqual(calls.map(\.page), [1, 2, 2])
+        }
+    }
+
+    @MainActor
+    func testFeedReloadAndAccessClearResetPageRevision() async throws {
+        let first = try makePage(["aaaaaa"], current: 1, last: 2)
+        let second = try makePage(["bbbbbb"], current: 2, last: 2)
+        let replacement = try makePage(["cccccc"], current: 1, last: 1)
+        let api = QueueAPI([.success(first), .success(second), .failure(.offline), .success(replacement)])
+        let store = FeedStore(api: api)
+        await store.reload(query: "nature", kind: .favorites, filters: SearchFilters())
+        await store.loadMore()
+        XCTAssertEqual(store.pageRevision, 2)
+
+        await store.reload(query: " nature ", kind: .favorites, filters: SearchFilters())
+        XCTAssertEqual(store.pageRevision, 0, "Reload resets the revision even when its first page fails")
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+        XCTAssertEqual(store.apiError, .offline)
+        XCTAssertTrue(store.hasMore)
+        await store.loadMore()
+        XCTAssertEqual(store.pageRevision, 1)
+        XCTAssertEqual(store.wallpapers.map(\.id), ["cccccc"])
+        XCTAssertFalse(store.hasMore)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertNil(store.apiError)
+
+        store.clearForAccessChange()
+        XCTAssertEqual(store.pageRevision, 0)
+        XCTAssertTrue(store.wallpapers.isEmpty)
+        XCTAssertEqual(store.total, 0)
+        XCTAssertFalse(store.isLoading)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertNil(store.apiError)
+        await store.loadMore()
+        XCTAssertEqual(store.pageRevision, 0, "Cleared configuration must not issue another request")
+        let calls = await api.recordedCalls()
+        XCTAssertEqual(calls.map(\.page), [1, 2, 1, 1])
+        XCTAssertEqual(calls.map(\.query), ["nature", "nature", "nature", "nature"])
     }
 
     @MainActor

@@ -9,6 +9,8 @@ final class FeedStore: ObservableObject {
     private(set) var apiError: WallhavenAPIError?
     @Published private(set) var hasMore = true
     @Published private(set) var total = 0
+    /// Advances for every accepted API page, even when de-duplication adds no new IDs.
+    @Published private(set) var pageRevision = 0
 
     private let api: any WallhavenServing
     private let seedGenerator: () -> String
@@ -52,6 +54,7 @@ final class FeedStore: ObservableObject {
                                       kind: kind, filters: filters, access: access,
                                       seed: kind == .random ? seedGenerator() : nil)
         nextPage = 1
+        pageRevision = 0
         replacing = true
         hasMore = true
         // Same-access/filter retries may keep the previous successful list until success.
@@ -67,6 +70,7 @@ final class FeedStore: ObservableObject {
         wallpapers = []
         total = 0
         nextPage = 1
+        pageRevision = 0
         replacing = true
         hasMore = true
         isLoading = false
@@ -135,6 +139,7 @@ final class FeedStore: ObservableObject {
             }
             wallpapers = combined
             total = response.meta.total
+            pageRevision &+= 1
             replacing = false
             hasMore = response.meta.currentPage < response.meta.lastPage && !response.data.isEmpty
             if page < Int.max { nextPage = page + 1 } else { hasMore = false }

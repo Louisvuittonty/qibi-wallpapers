@@ -18,7 +18,9 @@ struct WallpaperCollectionView: View {
     @State private var showsAccessSettings = false
     @State private var imageRetryEpoch = 0
     @State private var activeRequestID: String?
-    private let kind: FeedKind = .popular
+    // `hot` limits the candidate pool to the site's currently trending wallpapers.
+    // A theme/search route must query the full matching catalogue instead.
+    private let kind: FeedKind = .favorites
 
     init(title: String, query: String, filters: SearchFilters = .init(), style: Style = .theme) {
         self.title = title
@@ -64,6 +66,7 @@ struct WallpaperCollectionView: View {
             }
             .scrollClipDisabled()
             .accessibilityIdentifier("collection.screen")
+            .accessibilityValue("\(visible.count)")
             .qibiBrowseTopBar { header }
             .onChange(of: requestID) { _, _ in scroll.scrollTo("collection.top", anchor: .top) }
         }

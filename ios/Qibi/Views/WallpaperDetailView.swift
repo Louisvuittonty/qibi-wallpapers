@@ -824,9 +824,10 @@ private struct WallpaperRelatedShelf: View {
     }
 
     private var nextPageTrigger: Int? {
-        guard attempted, isExpanded, nearFooter, feed.hasMore, feed.errorMessage == nil,
-              !results.isEmpty else { return nil }
-        return feed.wallpapers.count
+        guard attempted, isExpanded, nearFooter, feed.hasMore, feed.errorMessage == nil else { return nil }
+        // Count accepted pages, not unique IDs: an all-duplicate or locally
+        // hidden page can still have useful results on the next official page.
+        return feed.pageRevision
     }
 
     var body: some View {
@@ -847,10 +848,13 @@ private struct WallpaperRelatedShelf: View {
         .environment(\.qibiImageRetryEpoch, retryEpoch)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("相似壁纸")
+        .accessibilityValue("\(results.count)")
         .accessibilityIdentifier("detail.related")
         .task(id: originID) {
             guard !attempted, Wallpaper.isValidID(originID) else { return }
-            await feed.reload(query: "like:\(originID)", kind: .popular,
+            // Preserve the official like: similarity query, but do not intersect
+            // it with the tiny currently-hot subset of the catalogue.
+            await feed.reload(query: "like:\(originID)", kind: .favorites,
                               filters: SearchFilters(), access: .publicOnly)
             if !Task.isCancelled { attempted = true }
         }
