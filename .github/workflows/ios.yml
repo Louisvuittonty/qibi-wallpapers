@@ -32,7 +32,7 @@ jobs:
       matrix: >-
         ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && (
           inputs.focus == 'retained-motion' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":35,"test_minutes":28},{"label":"test-home-motion","batches":"home-motion home-pager home-touch","job_minutes":45,"test_minutes":37},{"label":"test-search-return","batches":"search-return search-header","job_minutes":43,"test_minutes":35}]}'
-          || inputs.focus == 'search-dock' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":32,"test_minutes":25},{"label":"test-search-dock","batches":"search-header","job_minutes":38,"test_minutes":30},{"label":"test-search-return","batches":"search-return","job_minutes":37,"test_minutes":30}]}'
+          || inputs.focus == 'search-dock' && '{"include":[{"label":"test-search-dock","batches":"search-header search-return unit","job_minutes":49,"test_minutes":42}]}'
           || inputs.focus == 'retained-header' && '{"include":[{"label":"test-search-header","batches":"search-header","job_minutes":35,"test_minutes":28}]}'
           || inputs.focus == 'retained-tablet' && '{"include":[{"label":"test-search-tablet","batches":"search-return","family":"iPad","job_minutes":36,"test_minutes":28}]}'
           || inputs.focus == 'continuity' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-pager","batches":"home-pager home-touch","job_minutes":46,"test_minutes":38},{"label":"test-search-header","batches":"search-header","job_minutes":38,"test_minutes":30}]}'
@@ -50,7 +50,7 @@ jobs:
     if: inputs.focus != 'device-preview'
     # build11 on Intel spent ~6m before the first test and 149s in app launch.
     # Use Apple Silicon for ALL real UI jobs, not only the old interactions job.
-    runs-on: macos-15
+    runs-on: ${{ inputs.focus == 'search-dock' && 'macos-26' || 'macos-15' }}
     # Reserve time for always-upload even after a bounded simulator failure.
     timeout-minutes: ${{ matrix.job_minutes }}
     defaults:
@@ -149,7 +149,7 @@ jobs:
     # Simulator failures must not hide device-compiler errors on the preview branch.
     # This diagnostic artifact isn't a release and doesn't certify UI test results.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ios/reference-alignment-preview' && inputs.focus != 'filters' && inputs.focus != 'feed-ui' && inputs.focus != 'touch-ui' && inputs.focus != 'continuity-ui' && inputs.focus != 'retained-tablet' && inputs.focus != 'retained-header'
-    runs-on: macos-15
+    runs-on: ${{ inputs.focus == 'search-dock' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 20
     defaults:
       run:
