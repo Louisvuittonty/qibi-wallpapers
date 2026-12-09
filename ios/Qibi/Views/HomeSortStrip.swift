@@ -1,22 +1,27 @@
 import SwiftUI
 import UIKit
 
-/// The reference leaves inactive sorts bare, with one glass capsule on the
-/// selected sort. In ranking mode the very same slot also opens its period menu.
+/// A stable row of controls with one shared selection capsule. Changing the
+/// swipe progress neither replaces a control nor recomputes its fitted size.
 @MainActor
 struct HomeSortStrip: View {
     let selected: FeedKind
     let period: TopRange
+    let motion: HomeSwipeMotion
     let select: (FeedKind) -> Void
     let selectPeriod: (TopRange) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @ScaledMetric(relativeTo: .footnote) private var trackHeight: CGFloat = 44
 
     var body: some View {
-        HomeSortScrollRail(selected: selected, height: max(44, trackHeight), reduceMotion: reduceMotion,
-                           controls: FeedKind.allCases.map { item in
+        HomeSortScrollRail(selected: selected, motion: motion,
+                          metrics: .init(period: period, height: max(44, trackHeight), scheme: colorScheme,
+                                         typeSize: dynamicTypeSize,
+                                         solid: reduceTransparency || contrast == .increased),
+                          control: { item in
             AnyView(sortControl(item)
                 .fixedSize(horizontal: true, vertical: false)
                 .environment(\.colorScheme, colorScheme)
@@ -26,7 +31,7 @@ struct HomeSortStrip: View {
     }
 
     @ViewBuilder private func sortControl(_ item: FeedKind) -> some View {
-        if item == .toplist, selected == item {
+        if item == .toplist && selected == item {
             Menu {
                 Section("排行榜") {
                     ForEach(TopRange.allCases) { value in
@@ -37,9 +42,7 @@ struct HomeSortStrip: View {
                         .accessibilityIdentifier("home.topRange.\(value.rawValue)")
                     }
                 }
-            } label: {
-                sortLabel(item)
-            }
+            } label: { sortLabel(item) }
             .buttonStyle(.plain)
             .accessibilityLabel("排行榜，\(period.title)")
             .accessibilityAddTraits(.isSelected)
@@ -53,88 +56,93 @@ struct HomeSortStrip: View {
         }
     }
 
-    @ViewBuilder private func sortLabel(_ item: FeedKind) -> some View {
-        let active = item == selected
-        let label = HStack(spacing: 4) {
+    private func sortLabel(_ item: FeedKind) -> some View {
+        HStack(spacing: 4) {
             Text(item == .toplist ? "排行榜 · \(period.title)" : item.title)
                 .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             if item == .toplist {
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .accessibilityHidden(true)
+                    .font(.caption2.weight(.semibold)).accessibilityHidden(true)
             }
         }
         .font(.footnote.weight(.semibold))
-        .foregroundStyle(active ? Color.primary : Color.secondary)
+        .foregroundStyle(Color.primary)
         .padding(.horizontal, 9)
         .frame(minWidth: 56, minHeight: trackHeight)
         .contentShape(Rectangle())
-
-        if active {
-            // There is only ONE glass surface in this rail. A combining container
-            // and glassEffectID are unnecessary, and must not own its scroll extent.
-            label.qibiGlass(cornerRadius: 22, tint: QibiTheme.accent.opacity(0.20), interactive: true)
-        } else {
-            label
-        }
     }
 }
 
-/// Layout runs against the actual nonzero UIKit viewport, not the transient
-/// width proposed to the safe-area bar's nested SwiftUI scroll views on launch.
+struct HomeRailMetrics: Equatable {
+    let period: TopRange
+    let height: CGFloat
+    let scheme: ColorScheme
+    let typeSize: DynamicTypeSize
+    let solid: Bool
+}
+
 @MainActor
 private struct HomeSortScrollRail: UIViewControllerRepresentable {
     let selected: FeedKind
-    let height: CGFloat
-    let reduceMotion: Bool
-    let controls: [AnyView]
+    let motion: HomeSwipeMotion
+    let metrics: HomeRailMetrics
+    let control: (FeedKind) -> AnyView
 
-    func makeUIViewController(context: Context) -> HomeSortRailController {
-        let controller = HomeSortRailController()
-        controller.update(controls: controls, selected: selected, height: height, reduceMotion: reduceMotion)
-        return controller
-    }
-
+    func makeUIViewController(context: Context) -> HomeSortRailController { HomeSortRailController() }
     func updateUIViewController(_ controller: HomeSortRailController, context: Context) {
-        controller.update(controls: controls, selected: selected, height: height, reduceMotion: reduceMotion)
+        controller.update(selected: selected, metrics: metrics, motion: motion, control: control)
     }
-
     func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: HomeSortRailController,
                       context: Context) -> CGSize? {
-        CGSize(width: proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 260, height: height)
+        CGSize(width: proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 260, height: metrics.height)
     }
 }
 
 @MainActor
-private final class HomeSortRailController: UIViewController {
+final class HomeSortRailController: UIViewController {
     private let scroll = UIScrollView()
+    private let capsule = CALayer()
+    private let sorts = FeedKind.allCases
+    private weak var motion: HomeSwipeMotion?
     private var hosts: [UIHostingController<AnyView>] = []
+    private var geometry: [CGRect] = []
     private var selected: FeedKind?
-    private var height: CGFloat = 44
+    private var metrics: HomeRailMetrics?
     private var lastWidth: CGFloat = 0
     private var needsSizing = true
-    private var needsCenter = true
-    private var animatesCenter = false
+    private var lastProgress: CGFloat = 0
+    private var lastDrawnProgress: CGFloat?
+    private var lastCapsuleX: CGFloat?
 
     override func loadView() {
         let container = UIView()
-        container.backgroundColor = .clear
-        scroll.backgroundColor = .clear
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.automaticallyAdjustsScrollIndicatorInsets = false
         scroll.isDirectionalLockEnabled = true
         scroll.accessibilityIdentifier = "home.sortMenu"
+        capsule.cornerCurve = .continuous
+        capsule.borderWidth = 0.5
+        capsule.isHidden = true
+        scroll.layer.addSublayer(capsule)
         container.addSubview(scroll)
         view = container
     }
 
-    func update(controls: [AnyView], selected: FeedKind, height: CGFloat, reduceMotion: Bool) {
+    func update(selected: FeedKind, metrics: HomeRailMetrics, motion: HomeSwipeMotion,
+                control: (FeedKind) -> AnyView) {
         loadViewIfNeeded()
+        let previous = self.selected
+        let oldMetrics = self.metrics
+        self.selected = selected
+        self.metrics = metrics
+        motion.connect(self)
+        self.motion = motion
+        lastProgress = motion.currentPosition(fallback: sorts.firstIndex(of: selected) ?? 0)
         if hosts.isEmpty {
-            hosts = controls.map { root in
-                let host = UIHostingController(rootView: root)
+            hosts = sorts.map { item in
+                let host = UIHostingController(rootView: control(item))
                 host.safeAreaRegions = []
                 host.view.backgroundColor = .clear
                 addChild(host)
@@ -143,47 +151,91 @@ private final class HomeSortRailController: UIViewController {
                 return host
             }
         } else {
-            for (host, root) in zip(hosts, controls) { host.rootView = root }
+            for (index, sort) in sorts.enumerated() where oldMetrics != metrics ||
+                (previous != selected && (sort == previous || sort == selected)) {
+                hosts[index].rootView = control(sort)
+            }
         }
-        if self.selected != selected || self.height != height {
-            needsCenter = true
-            animatesCenter = !reduceMotion && lastWidth > 0 && self.selected != selected
+        if oldMetrics != metrics {
+            updateMaterial(metrics)
+            needsSizing = true
+            view.setNeedsLayout()
         }
-        self.selected = selected
-        self.height = height
-        needsSizing = true
-        view.setNeedsLayout()
+    }
+
+    // One translucent composite over the native scroll edge. No separate live
+    // backdrop sampler per sort button or per intermediate capsule width.
+    private func updateMaterial(_ metrics: HomeRailMetrics) {
+        let traits = UITraitCollection(userInterfaceStyle: metrics.scheme == .dark ? .dark : .light)
+        let accent = UIColor(named: "AccentColor") ?? UIColor.systemMint
+        capsule.backgroundColor = (metrics.solid ? UIColor.secondarySystemGroupedBackground :
+            accent.withAlphaComponent(metrics.scheme == .dark ? 0.23 : 0.19)).resolvedColor(with: traits).cgColor
+        capsule.borderColor = UIColor.label.withAlphaComponent(metrics.solid ? 0.25 : 0.13)
+            .resolvedColor(with: traits).cgColor
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         scroll.frame = view.bounds
         let width = scroll.bounds.width
-        guard width.isFinite, width > 0, scroll.bounds.height > 0 else { return }
+        guard width.isFinite, width > 0, let metrics, !hosts.isEmpty else { return }
+        let layoutChanged = needsSizing || width != lastWidth
         if needsSizing {
             needsSizing = false
             var x: CGFloat = 0
-            for host in hosts {
-                let width = host.sizeThatFits(in: CGSize(width: 2048, height: height)).width
-                let cellWidth = width.isFinite && width > 0 ? ceil(max(56, width)) : 140
-                host.view.frame = CGRect(x: x, y: 0, width: cellWidth, height: height)
-                x += cellWidth + 15
+            geometry = hosts.map { host in
+                let fitted = host.sizeThatFits(in: CGSize(width: 2048, height: metrics.height)).width
+                let width = fitted.isFinite && fitted > 0 ? ceil(max(56, fitted)) : 140
+                let frame = CGRect(x: x, y: 0, width: width, height: metrics.height)
+                host.view.frame = frame
+                x += width + 15
+                return frame
             }
             scroll.contentSize = CGSize(width: max(0, x - 15), height: scroll.bounds.height)
             scroll.bounces = scroll.contentSize.width > width
         }
-        let limit = max(0, scroll.contentSize.width - width)
-        if needsCenter || width != lastWidth {
-            let index = FeedKind.allCases.firstIndex(where: { $0 == selected }) ?? 0
-            if hosts.indices.contains(index) {
-                let offset = min(limit, max(0, hosts[index].view.frame.midX - width / 2))
-                scroll.setContentOffset(CGPoint(x: offset, y: 0), animated: animatesCenter && width == lastWidth)
-            }
-            needsCenter = false
-            animatesCenter = false
-        } else if !scroll.isTracking && !scroll.isDecelerating && scroll.contentOffset.x > limit {
-            scroll.setContentOffset(CGPoint(x: limit, y: 0), animated: false)
+        if layoutChanged {
+            lastWidth = width
+            lastDrawnProgress = nil
+            show(progress: lastProgress)
         }
-        lastWidth = width
+    }
+
+    func show(progress: CGFloat) {
+        lastProgress = progress
+        guard geometry.count == sorts.count, lastWidth > 0 else { return }
+        let p = min(CGFloat(sorts.count - 1), max(0, progress))
+        guard lastDrawnProgress != p else { return }
+        lastDrawnProgress = p
+        let lower = Int(p), upper = min(sorts.count - 1, lower + 1)
+        let fraction = p - CGFloat(lower)
+        let a = geometry[lower], b = geometry[upper]
+        let center = a.midX + (b.midX - a.midX) * fraction
+        let width = a.width + (b.width - a.width) * fraction
+        let limit = max(0, scroll.contentSize.width - lastWidth)
+        func railOffset(_ rect: CGRect) -> CGFloat { min(limit, max(0, rect.midX - lastWidth / 2)) }
+        let aOffset = railOffset(a), bOffset = railOffset(b)
+        let offset = aOffset + (bOffset - aOffset) * fraction
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        capsule.bounds = CGRect(x: 0, y: 0, width: width, height: a.height)
+        capsule.cornerRadius = a.height / 2
+        capsule.position = CGPoint(x: center, y: a.midY)
+        capsule.isHidden = false
+        if abs(scroll.contentOffset.x - offset) > 0.15 {
+            scroll.setContentOffset(CGPoint(x: offset, y: 0), animated: false)
+        }
+        for (index, host) in hosts.enumerated() {
+            host.view.alpha = 0.47 + 0.53 * max(0, 1 - abs(CGFloat(index) - p))
+        }
+        CATransaction.commit()
+        #if DEBUG && targetEnvironment(simulator)
+        let x = capsule.position.x - scroll.contentOffset.x
+        if PresentationFixture.exercisesHomeMotion {
+            motion?.observeRail(previousX: lastCapsuleX, currentX: x)
+        }
+        lastCapsuleX = x
+        #endif
     }
 }

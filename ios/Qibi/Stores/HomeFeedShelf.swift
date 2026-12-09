@@ -28,8 +28,12 @@ struct HomeFeedKey: Hashable {
 final class HomeFeedPage {
     let key: HomeFeedKey
     let feed: FeedStore
+    let viewport = FeedViewportPosition()
     // Set by its vertical scroll view, not published on every scroll tick.
-    var verticalOffset: CGFloat = 0
+    var verticalOffset: CGFloat {
+        get { viewport.offset }
+        set { viewport.offset = newValue }
+    }
 
     init(key: HomeFeedKey, api: any WallhavenServing) {
         self.key = key

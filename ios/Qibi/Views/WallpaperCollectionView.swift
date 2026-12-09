@@ -8,48 +8,61 @@ struct WallpaperCollectionView: View {
     let title: String
     let query: String
     private let style: Style
+    private let isActive: Bool
     private let backFromSearch: (() -> Void)?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @EnvironmentObject private var access: AccessStore
-    @StateObject private var feed = FeedStore()
-    @State private var selection: SearchFilters
-    @State private var showsPurity = true
-    @State private var showsFilters = false
-    @State private var showsAccessSettings = false
-    @State private var imageRetryEpoch = 0
-    @State private var activeRequestID: String?
-    // `hot` limits the candidate pool to the site's currently trending wallpapers.
-    // A theme/search route must query the full matching catalogue instead.
-    private let kind: FeedKind = .favorites
+    @StateObject private var session: CollectionBrowsingSession
 
     init(title: String, query: String, filters: SearchFilters = .init(), style: Style = .theme,
+         session retained: CollectionBrowsingSession? = nil, isActive: Bool = true,
          backFromSearch: (() -> Void)? = nil) {
         self.title = title
         self.query = query
         self.style = style
+        self.isActive = isActive
         self.backFromSearch = backFromSearch
-        var visibleFilters = filters
-        visibleFilters.minimum = .any
-        if ![AspectRatioFilter.any, .landscape, .portrait].contains(visibleFilters.ratio) {
-            visibleFilters.ratio = .any
-        }
-        _selection = State(initialValue: visibleFilters)
+        _session = StateObject(wrappedValue: retained ?? CollectionBrowsingSession(query: query, filters: filters))
     }
 
+    var body: some View {
+        CollectionBrowsingBody(title: title, query: query, style: style, isActive: isActive,
+                               backFromSearch: backFromSearch, session: session, feed: session.feed)
+    }
+}
+
+@MainActor
+private struct CollectionBrowsingBody: View {
+    let title: String
+    let query: String
+    let style: WallpaperCollectionView.Style
+    let isActive: Bool
+    let backFromSearch: (() -> Void)?
+    @ObservedObject var session: CollectionBrowsingSession
+    @ObservedObject var feed: FeedStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var access: AccessStore
+    @State private var showsFilters = false
+    @State private var showsAccessSettings = false
+    @State private var imageRetryEpoch = 0
+    // Unlike hot, favorites searches the full matching catalogue.
+    private let kind: FeedKind = .favorites
+
+    private var isCurrent: Bool {
+        session.isValid && (session.authorizationRevision == nil || session.authorizationRevision == access.revision)
+    }
     private var effectiveFilters: SearchFilters {
-        var result = selection
+        var result = session.filters
         if style == .theme || !access.snapshot.canAccessSensitive { result.purity = .sfw }
         return result
     }
-    private var requestID: String {
-        let value = effectiveFilters
-        return [query, kind.rawValue, value.category.rawValue, value.minimum.rawValue,
-                value.ratio.rawValue, value.purity.rawValue, value.topRange.rawValue,
-                value.order.rawValue, access.revision.uuidString].joined(separator: "\u{001F}")
+    private var request: FeedStore.Request {
+        let filters = effectiveFilters
+        return FeedStore.Request(query: query, kind: kind, filters: filters,
+                                 access: filters.purity.requiresSensitiveAccess ? access.snapshot : .publicOnly,
+                                 authorizationRevision: access.revision)
     }
     private var visible: [Wallpaper] {
-        guard activeRequestID == requestID else { return [] }
+        guard isCurrent, feed.matches(request) else { return [] }
         return feed.wallpapers.filter {
             access.snapshot.canView($0) && effectiveFilters.purity.includes($0.purity)
         }
@@ -61,24 +74,38 @@ struct WallpaperCollectionView: View {
                 LazyVStack(spacing: 0) {
                     Color.clear.frame(height: 0).id("collection.top").accessibilityHidden(true)
                     notices
-                    WallpaperFeedResults(feed: feed, wallpapers: visible, reload: refresh, paginate: paginate)
+                    WallpaperFeedResults(feed: feed, wallpapers: visible, reload: refresh, paginate: paginate,
+                                         awaitingFirstPage: !feed.matches(request),
+                                         automaticPagination: isActive && session.canPrefetch,
+                                         resumesPagination: style == .search)
                         .padding(.bottom, 24)
                 }
                 .frame(maxWidth: 1400)
                 .frame(maxWidth: .infinity)
+                .background {
+                    if style == .search {
+                        FeedViewportBookmark(position: session.viewport, feed: feed, isActive: isActive,
+                                             onUserScroll: session.canPrefetch ? nil : { session.resumePrefetch() })
+                            .frame(width: 0, height: 0)
+                            .accessibilityHidden(true).allowsHitTesting(false)
+                    }
+                }
             }
             .scrollClipDisabled()
             .accessibilityIdentifier("collection.screen")
             .accessibilityValue("\(visible.count)")
             .qibiBrowseTopBar { header }
-            .onChange(of: requestID) { _, _ in scroll.scrollTo("collection.top", anchor: .top) }
+            .onChange(of: request) { _, _ in
+                session.viewport.offset = 0
+                scroll.scrollTo("collection.top", anchor: .top)
+            }
         }
         .background(QibiTheme.canvas.ignoresSafeArea())
         .navigationTitle(style == .theme ? title : "")
         .navigationBarBackButtonHidden(style == .search)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsFilters) {
-            FiltersView(filters: selection, entry: .collection) { selection = $0 }
+            FiltersView(filters: session.filters, entry: .collection, apply: applyFilters)
         }
         .sheet(isPresented: $showsAccessSettings) {
             NavigationStack {
@@ -91,12 +118,22 @@ struct WallpaperCollectionView: View {
             }
         }
         .environment(\.qibiImageRetryEpoch, imageRetryEpoch)
-        .task(id: requestID) { await refresh() }
+        .task(id: request) { await activate() }
         .refreshable {
             imageRetryEpoch &+= 1
             await refresh()
         }
         .accessibilityAction(.escape) { goBack() }
+        #if DEBUG && targetEnvironment(simulator)
+        .overlay(alignment: .bottomLeading) {
+            if style == .search && PresentationFixture.exercisesSearchReturn {
+                Text(PresentationFixture.searchRequestSummary).font(.system(size: 8))
+                    .padding(2).background(.regularMaterial)
+                    .accessibilityIdentifier("collection.requestProof")
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
     }
 
     private func goBack() {
@@ -118,24 +155,24 @@ struct WallpaperCollectionView: View {
                 if style == .search {
                     Button {
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                            showsPurity.toggle()
+                            session.showsPurity.toggle()
                         }
                     } label: {
                         glassControl {
-                            BrowseFoldMark(expanded: showsPurity)
+                            BrowseFoldMark(expanded: session.showsPurity)
                                 .stroke(.primary, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
                                 .frame(width: 18, height: 18)
                         }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(showsPurity ? "收起内容分级" : "展开内容分级")
-                    .accessibilityValue(showsPurity ? "已展开" : "已收起")
+                    .accessibilityLabel(session.showsPurity ? "收起内容分级" : "展开内容分级")
+                    .accessibilityValue(session.showsPurity ? "已展开" : "已收起")
                     .accessibilityIdentifier("collection.togglePurity")
                 } else {
                     Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 }
             }
-            if style == .search && showsPurity { purityRail }
+            if style == .search && session.showsPurity { purityRail }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 3)
@@ -186,11 +223,13 @@ struct WallpaperCollectionView: View {
 
     private func selectPurity(_ option: PurityFilter) {
         guard access.snapshot.canAccessSensitive else {
-            if option == .sfw { selection.purity = .sfw }
+            if option == .sfw { session.filters.purity = .sfw }
             else { showsAccessSettings = true }
             return
         }
-        selection.purity = selection.purity.toggling(option)
+        var next = session.filters
+        next.purity = next.purity.toggling(option)
+        applyFilters(next)
     }
 
     @ViewBuilder private var notices: some View {
@@ -199,33 +238,64 @@ struct WallpaperCollectionView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 8)
         }
-        if selection.purity.requiresSensitiveAccess && !access.snapshot.canAccessSensitive {
+        if session.filters.purity.requiresSensitiveAccess && !access.snapshot.canAccessSensitive {
             InlineNotice(message: "已记住此页的分级选择。授权恢复前仅显示安全内容。", symbol: "lock.shield")
                 .padding(.horizontal, 14)
                 .padding(.bottom, 8)
         }
     }
 
-    private func refresh() async {
-        guard !Task.isCancelled else { return }
-        let revision = access.revision
-        let value = effectiveFilters
-        let policy = value.purity.requiresSensitiveAccess ? access.snapshot : .publicOnly
-        activeRequestID = requestID
-        await feed.reload(query: query, kind: kind, filters: value, access: policy)
-        if !Task.isCancelled && policy.hasAPIKey {
-            access.reportAuthorizationFailure(feed.apiError, for: revision)
+    private func applyFilters(_ filters: SearchFilters) {
+        guard filters != session.filters else { return }
+        session.viewport.offset = 0
+        session.resumePrefetch()
+        session.filters = filters
+    }
+
+    private func activate() async {
+        guard isCurrent, !Task.isCancelled else { return }
+        let selection = request
+        if style == .search {
+            // Scene-owned request, not an appearance-driven refresh. It can
+            // finish in the background, unless the session is discarded.
+            await Task {
+                guard isCurrent, selection == request else { return }
+                await feed.loadIfNeeded(selection)
+                reportError(for: selection)
+            }.value
+        } else {
+            await feed.loadIfNeeded(selection)
+            reportError(for: selection)
         }
     }
 
+    private func refresh() async {
+        guard isCurrent, isActive, !Task.isCancelled else { return }
+        let selection = request
+        session.resumePrefetch()
+        await feed.reload(selection)
+        reportError(for: selection)
+    }
+
     private func paginate() async {
-        guard !Task.isCancelled else { return }
-        guard activeRequestID == requestID else { await refresh(); return }
-        let revision = access.revision
-        let restricted = effectiveFilters.purity.requiresSensitiveAccess
-        await feed.loadMore()
-        if !Task.isCancelled && restricted {
-            access.reportAuthorizationFailure(feed.apiError, for: revision)
+        guard isCurrent, isActive, !Task.isCancelled else { return }
+        let selection = request
+        guard feed.matches(selection) else { return }
+        if style == .search {
+            await Task {
+                guard isCurrent, selection == request, feed.matches(selection) else { return }
+                await feed.loadMore()
+                reportError(for: selection)
+            }.value
+        } else {
+            await feed.loadMore()
+            reportError(for: selection)
         }
+    }
+
+    private func reportError(for selection: FeedStore.Request) {
+        guard isCurrent, !Task.isCancelled, feed.matches(selection), selection.access.hasAPIKey,
+              let revision = selection.authorizationRevision else { return }
+        access.reportAuthorizationFailure(feed.apiError, for: revision)
     }
 }

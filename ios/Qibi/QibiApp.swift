@@ -69,7 +69,7 @@ private struct RootView: View {
     // query that the search root will show when the user goes back.
     @State private var resultSearchDraft = ""
     @State private var nativeSearchPresented = false
-    @State private var searchResult: WallpaperSearchRoute?
+    @State private var searchResult: CollectionBrowsingSession?
 
     init() {
         #if DEBUG
@@ -86,7 +86,7 @@ private struct RootView: View {
         tabs
             .onChange(of: access.revision) { _, revision in
                 homeFeed.discardStaleAuthorization(keeping: revision)
-                searchResult = nil
+                if searchResult?.authorizationRevision != revision { discardSearchResult() }
                 nativeSearchPresented = false
             }
             .task { await access.restoreSavedAccessIfNeeded() }
@@ -136,8 +136,7 @@ private struct RootView: View {
         Binding(get: { showsSearch ? .search : .root(selectedTab) }, set: { selection in
             switch selection {
             case .root(let tab):
-                selectedTab = tab
-                if showsSearch { leaveSearch() }
+                activateRoot(tab)
             case .search:
                 // Selecting the role reveals the field but does not focus it.
                 showsSearch = true
@@ -179,10 +178,13 @@ private struct RootView: View {
             // Entry and results are two states of one search root. Native
             // keyboard submission must not push a second system header.
             Group {
-                if let route = searchResult {
-                    WallpaperCollectionView(title: route.query, query: route.query, style: .search,
-                                            backFromSearch: closeSearchResults)
-                        .id(route)
+                if let result = searchResult, result.authorizationRevision == access.revision {
+                    WallpaperCollectionView(title: result.query, query: result.query, style: .search,
+                                            session: result, isActive: showsSearch, backFromSearch: closeSearchResults)
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            if !usesNativeField { floatingDock }
+                        }
+                        .id(result.id)
                 } else {
                     WallpaperSearchView(draft: $searchDraft, historyJSON: $searchHistory,
                                         usesNativeField: usesNativeField,
@@ -204,23 +206,37 @@ private struct RootView: View {
         nativeSearchPresented = false
         if let updated = WallpaperSearchHistory.record(query, in: searchHistory) { searchHistory = updated }
         searchDraft = query
-        searchResult = WallpaperSearchRoute(query: query)
+        if searchResult?.query != query || searchResult?.authorizationRevision != access.revision {
+            discardSearchResult()
+            searchResult = CollectionBrowsingSession(query: query, authorizationRevision: access.revision)
+        }
         resultSearchDraft = ""
     }
 
     private func closeSearchResults() {
         nativeSearchPresented = false
         if let route = searchResult { searchDraft = route.query }
+        discardSearchResult()
+    }
+
+    private func discardSearchResult() {
+        let old = searchResult
         searchResult = nil
+        old?.discard()
         resultSearchDraft = ""
     }
 
-    private func leaveSearch() {
-        showsSearch = false
-        nativeSearchPresented = false
-        searchResult = nil
-        searchDraft = ""
-        resultSearchDraft = ""
+    private func leaveSearch() { activateRoot(selectedTab) }
+
+    private func activateRoot(_ tab: QibiRootTab) {
+        if showsSearch {
+            // Changing roots is not the search screen's explicit back action.
+            showsSearch = false
+            nativeSearchPresented = false
+            resultSearchDraft = ""
+            searchResult?.suspend()
+        }
+        selectedTab = tab
     }
 
     private func rootStack(for tab: QibiRootTab, usesFallbackDock: Bool = false) -> some View {
@@ -245,9 +261,10 @@ private struct RootView: View {
         }
     }
 
-    // Only fallback root pages own this overlay; the native branch never renders it.
+    // Only fallback destinations render this dock; all taps share the native selection path.
     private var floatingDock: some View {
-        FloatingNavigationBar(selection: $selectedTab) { showsSearch = true }
+        FloatingNavigationBar(selection: Binding(get: { selectedTab }, set: activateRoot),
+                              searchSelected: showsSearch) { showsSearch = true }
             .padding(.horizontal, 18)
             .padding(.bottom, 6)
             .frame(maxWidth: 660)

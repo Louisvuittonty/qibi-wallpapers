@@ -390,6 +390,90 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertFalse(title.exists)
     }
 
+    func testSearchKeepsResultsAcrossHomeAndFavorites() throws {
+        let app = launch(preferences: ["-discover.sort": "latest", "-appearance": "1", "-search.history": "[]"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-search-return"])
+        let results = app.scrollViews["collection.screen"].firstMatch
+        let title = app.staticTexts["collection.title"].firstMatch
+        let home = tab(.home, in: app), favorite = tab(.favorites, in: app)
+        let search = searchTab(in: app), entry = app.scrollViews["search.screen"].firstMatch
+        try tap(search, "open Search")
+        try tap(entry.buttons["search.suggestion.nature"].firstMatch, "submit nature")
+        try ready(results.buttons["wallpaper.qa0500"].firstMatch, "initial search results")
+        try tap(app.buttons["collection.filters"].firstMatch, "result filters")
+        try tapCategorySwitch(id("filters.category.anime", in: app))
+        try tap(app.buttons["filters.apply"].firstMatch, "apply result filter")
+        try ready(results.buttons["wallpaper.qa0700"].firstMatch, "filtered first page")
+        try scrollToNewFixtureCard("qa0713", in: results, reason: "search page two")
+        let anchor = results.buttons["wallpaper.qa0713"].firstMatch
+        let before = anchor.frame
+        let requests = app.staticTexts["collection.requestProof"].firstMatch
+        try expect("The filtered search requested exactly pages one and two") { requests.label == "filtered=1,2;all=1,1,2" ||
+            requests.label == "filtered=1,2;all=1,2,1,2" }
+        let initialRequests = requests.label
+        attach("search-return-before", in: app)
+
+        func verify(_ name: String) throws -> CGRect {
+            try tap(self.searchTab(in: app), "return to Search from \(name)")
+            try ready(anchor, "same filtered page-two card after \(name)")
+            XCTAssertEqual(anchor.frame.midY, before.midY, accuracy: 6)
+            XCTAssertEqual(anchor.frame.midX, before.midX, accuracy: 3)
+            XCTAssertEqual(title.label, "“nature” 的搜索结果")
+            XCTAssertEqual(requests.label, initialRequests, "No search request should start merely on return")
+            XCTAssertFalse(entry.exists)
+            XCTAssertFalse(app.keyboards.firstMatch.exists)
+            self.attach("search-return-\(name)", in: app)
+            return anchor.frame
+        }
+        try tap(home, "leave results for Home")
+        try ready(app.scrollViews["home.wallpaperScroll"].firstMatch, "Home before returning to Search")
+        let afterHome = try verify("home")
+        try tap(favorite, "leave results for Favorites")
+        try visible(id("favorites.screen", in: app), "Favorites before returning to Search")
+        let afterFavorites = try verify("favorites")
+        attachJSON("search-return-geometry", ["before": rect(before), "home": rect(afterHome),
+                                             "favorites": rect(afterFavorites), "id": "qa0713",
+                                             "requests": initialRequests])
+
+        try tap(app.buttons["collection.back"].firstMatch, "explicitly leave the results")
+        try ready(entry.buttons["search.history.nature"].firstMatch, "entry still has the submitted term")
+        XCTAssertFalse(title.exists, "Only the explicit back action closes the result session")
+    }
+
+    func testHomeGridAndSortCapsuleMoveBeforeRelease() throws {
+        let app = launch(preferences: ["-discover.sort": "latest", "-home.showsPurity": "NO", "-appearance": "1"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-feed-continuity",
+                                          "--qibi-test-home-pager", "--qibi-test-home-motion"])
+        let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        let latest = sort("latest", in: app)
+        try selected(latest, "begin on Latest")
+        try ready(feed.buttons["wallpaper.qa0200"].firstMatch, "warm grid")
+        let proof = app.staticTexts["home.motionProof"].firstMatch
+        try visible(proof, "debug-only live geometry readout")
+        let x = app.coordinate(withNormalizedOffset: CGVector(dx: 0.67, dy: 0.53))
+        let y = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.53))
+        x.press(forDuration: 0.07, thenDragTo: y, withVelocity: .slow, thenHoldForDuration: 0.34)
+        try expect("The test sampled the rail and the grid while the finger was still down") {
+            proof.label.contains(";target=")
+        }
+        let entries = proof.label.split(separator: ";").compactMap { token -> (String, Int)? in
+            let pair = token.split(separator: "=")
+            guard pair.count == 2, let value = Int(pair[1]) else { return nil }
+            return (String(pair[0]), value)
+        }
+        let stats = Dictionary(uniqueKeysWithValues: entries)
+        XCTAssertGreaterThanOrEqual(stats["rail"] ?? 0, 2, "The actual capsule center moved in multiple pan callbacks: \(stats)")
+        XCTAssertGreaterThanOrEqual(stats["track"] ?? 0, 2, "The laid-out grid moved in multiple geometry samples: \(stats)")
+        XCTAssertGreaterThan(stats["rx"] ?? 0, 3)
+        XCTAssertGreaterThan(stats["gx"] ?? 0, 17)
+        XCTAssertEqual(stats["origin"], 1)
+        XCTAssertEqual(stats["target"], stats["origin"], "Short held drag should settle back")
+        try selected(latest, "the drag did not commit a sort change")
+        XCTAssertFalse(app.buttons["detail.back"].firstMatch.exists)
+        attachJSON("home-motion-geometry", ["source": "simulator-while-touch-active", "samples": stats])
+        attach("home-motion-restored", in: app)
+    }
+
     func testHomeWarmSwipesKeepBothFeedsAndViewports() throws {
         let app = launch(preferences: ["-home.showsPurity": "NO", "-appearance": "1"],
                          extraArguments: ["--qibi-test-presentation", "--qibi-test-feed-continuity", "--qibi-test-home-pager"])

@@ -16,6 +16,10 @@ import hashlib
 import struct
 
 EVIDENCE = {
+    'home-motion': {'testHomeGridAndSortCapsuleMoveBeforeRelease': ('home-motion-geometry', 'home-motion-restored')},
+    'search-return': {'testSearchKeepsResultsAcrossHomeAndFavorites': (
+        'search-return-before', 'search-return-home', 'search-return-favorites', 'search-return-geometry',
+    )},
     'home-pager': {'testHomeWarmSwipesKeepBothFeedsAndViewports': (
         'home-pager-latest-before', 'home-pager-hot-before', 'home-pager-latest-return', 'home-pager-hot-return',
     )},
@@ -120,6 +124,17 @@ def export_evidence(out, groups):
                         y_delta = (after['y'] + after['height'] / 2) - (before['y'] + before['height'] / 2)
                         if not (abs(x_delta) <= 4 and abs(y_delta) <= 24):
                             raise SystemExit('Home return changed the visible card position beyond tolerance')
+                    elif group == 'home-motion':
+                        sample = geometry['samples']
+                        if min(sample['rail'], sample['track']) < 2 or sample['gx'] <= 17 or sample['rx'] <= 3:
+                            raise SystemExit('No verified intermediate track and capsule geometry')
+                    elif group == 'search-return':
+                        before = geometry['before']
+                        if geometry['id'] != 'qa0713' or not geometry['requests'].startswith('filtered=1,2;'):
+                            raise SystemExit('No filtered search page-two request record')
+                        for dest in ('home', 'favorites'):
+                            if abs(geometry[dest]['y'] - before['y']) > 6:
+                                raise SystemExit('Search returned to a different offset')
                     else:
                         if (geometry['afterSort']['y'] - geometry['beforeSort']['y']) ** 2 > 144:
                             raise SystemExit('Pinned rail geometry changed beyond tolerance')
@@ -139,7 +154,7 @@ def export_evidence(out, groups):
         for source, target in copies:
             shutil.copy2(source, target)  # Byte-for-byte copies; no crop, recolor or reconstruction.
         source = ('real XCTest simulator attachments; offline synthetic SFW fixture'
-                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation', 'home-pager', 'search-header')
+                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation', 'home-pager', 'home-motion', 'search-return', 'search-header')
                   else 'real XCTest attachments; public SFW; no API key or sensitive image')
         index = {'group': group, 'commit': os.environ.get('GITHUB_SHA'), 'runID': os.environ.get('GITHUB_RUN_ID'),
                  'source': source,

@@ -9,6 +9,8 @@ enum PresentationFixture {
     static let holdsOriginal = ProcessInfo.processInfo.arguments.contains("--qibi-test-hold-original")
     static let exercisesFeedContinuity = ProcessInfo.processInfo.arguments.contains("--qibi-test-feed-continuity")
     static let exercisesHomePager = ProcessInfo.processInfo.arguments.contains("--qibi-test-home-pager")
+    static let exercisesSearchReturn = ProcessInfo.processInfo.arguments.contains("--qibi-test-search-return")
+    static let exercisesHomeMotion = ProcessInfo.processInfo.arguments.contains("--qibi-test-home-motion")
     static let host = "qibi-ui-fixture.invalid"
     static let authorizedPreview = enabled && ProcessInfo.processInfo.arguments.contains("--qibi-test-authorized-preview")
     // Sentinel for the offline URLProtocol only; this is not a Wallhaven credential.
@@ -51,6 +53,39 @@ enum PresentationFixture {
             }
             return (count[sorting] ?? 0) > 1 ? 800 : 200
         }
+    }
+
+    private static let searchStarts = SearchStarts()
+
+    private final class SearchStarts: @unchecked Sendable {
+        private var pages: [(page: Int, filtered: Bool)] = []
+        private let lock = NSLock()
+
+        func start(page: Int, filtered: Bool) -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            pages.append((page, filtered))
+            let starts = pages.filter { $0.filtered == filtered && $0.page == 1 }.count
+            return (filtered ? 700 : 500) + (starts <= 1 ? 0 : 2000)
+        }
+
+        var summary: String {
+            lock.lock()
+            defer { lock.unlock() }
+            func describe(_ rows: [(page: Int, filtered: Bool)]) -> String {
+                rows.map { String($0.page) }.joined(separator: ",")
+            }
+            return "filtered=\(describe(pages.filter { $0.filtered }));all=\(describe(pages))"
+        }
+    }
+
+    static var searchRequestSummary: String { searchStarts.summary }
+
+    static func retainedSearchPage(categories: String, page: Int) -> ([Wallpaper], [String: Any]) {
+        let base = searchStarts.start(page: page, filtered: categories != "111")
+        let offset = base + (page - 1) * 12
+        return ((offset..<(offset + 12)).map(wallpaper),
+                ["current_page": page, "last_page": 2, "per_page": 12, "total": 24])
     }
 
     static func continuityPage(query: String, sorting: String, page: Int) -> ([Wallpaper], [String: Any]) {
@@ -167,6 +202,9 @@ final class PresentationFixtureProtocol: URLProtocol {
                     let rows = indices.map(PresentationFixture.wallpaper)
                     payload = (rows, ["current_page": page, "last_page": 1,
                                       "per_page": max(1, rows.count), "total": rows.count])
+                } else if PresentationFixture.exercisesSearchReturn && query == "nature" {
+                    let categories = items.first(where: { $0.name == "categories" })?.value ?? "111"
+                    payload = PresentationFixture.retainedSearchPage(categories: categories, page: page)
                 } else if PresentationFixture.exercisesFeedContinuity && !query.hasPrefix("like:") {
                     payload = PresentationFixture.continuityPage(query: query, sorting: sorting, page: page)
                 } else {

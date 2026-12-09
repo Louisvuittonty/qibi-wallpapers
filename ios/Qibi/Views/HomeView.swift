@@ -14,6 +14,7 @@ struct HomeView: View {
     @AppStorage("discover.purity") private var purityRaw = PurityFilter.sfw.rawValue
     @AppStorage("home.topRange") private var range: TopRange = .oneWeek
     @AppStorage("home.showsPurity") private var showsPurity = true
+    @State private var motion = HomeSwipeMotion()
     @State private var pages: [HomeFeedPage] = []
     @State private var showsFilters = false
     @State private var showsAccessSettings = false
@@ -40,7 +41,7 @@ struct HomeView: View {
 
     var body: some View {
         let keys = FeedKind.allCases.map(key(for:))
-        HomePagingSurface(selection: $kind) { sort, size in
+        HomePagingSurface(selection: $kind, motion: motion) { sort, size in
             if let page = pages.first(where: { $0.key == key(for: sort) }) {
                 HomeFeedViewport(page: page, width: size.width, isActive: sort == kind,
                                  notices: notices, open: openWallpaper)
@@ -88,7 +89,7 @@ struct HomeView: View {
     private var homeHeader: some View {
         VStack(spacing: 13) {
             HStack(spacing: 8) {
-                HomeSortStrip(selected: kind, period: range, select: chooseSort, selectPeriod: { range = $0 })
+                HomeSortStrip(selected: kind, period: range, motion: motion, select: chooseSort, selectPeriod: { range = $0 })
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .layoutPriority(1)
                 Button {
@@ -128,7 +129,7 @@ struct HomeView: View {
     }
 
     private func openWallpaper(_ wallpaper: Wallpaper, page: HomeFeedPage) {
-        guard selectedWallpaper == nil, page.key == key(for: kind),
+        guard !motion.isMoving, selectedWallpaper == nil, page.key == key(for: kind),
               page.feed.matches(page.key.request(access: access.snapshot)),
               page.key.filters.purity.includes(wallpaper.purity), access.snapshot.canView(wallpaper),
               !BlockedWallpaperStore.shared.contains(wallpaper.id) else { return }
@@ -202,7 +203,7 @@ private struct HomeFeedViewport<Notice: View>: View {
             .frame(width: gridWidth)
             .frame(maxWidth: .infinity)
             .background {
-                HomeViewportBookmark(page: page).frame(width: 0, height: 0)
+                FeedViewportBookmark(position: page.viewport, feed: feed).frame(width: 0, height: 0)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
@@ -259,6 +260,7 @@ struct WallpaperFeedResults: View {
     var fixedGridWidth: CGFloat? = nil
     var awaitingFirstPage = false
     var automaticPagination = true
+    var resumesPagination = false
 
     var body: some View {
         // Both Home and WallpaperCollectionView pass their access-filtered results here.
@@ -315,10 +317,9 @@ struct WallpaperFeedResults: View {
                     .disabled(feed.isLoading)
                     .accessibilityIdentifier("feed.loadMore")
                     .id(feed.pageRevision)
-                    .onAppear {
-                        if automaticPagination && !feed.isLoading && feed.errorMessage == nil {
-                            Task { await paginate() }
-                        }
+                    .onAppear { prefetchIfEligible() }
+                    .onChange(of: automaticPagination) { _, allowed in
+                        if resumesPagination, allowed { prefetchIfEligible() }
                     }
                 } else {
                     Text("已看到最后一张 · 下拉可刷新")
@@ -326,6 +327,11 @@ struct WallpaperFeedResults: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
             }
+        }
+    }
+    private func prefetchIfEligible() {
+        if automaticPagination && !feed.isLoading && feed.errorMessage == nil {
+            Task { await paginate() }
         }
     }
 }

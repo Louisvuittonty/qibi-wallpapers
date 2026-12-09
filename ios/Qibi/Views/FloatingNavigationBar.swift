@@ -3,6 +3,7 @@ import SwiftUI
 /// Bottom dock for iOS 17–18 and iPad. iOS 26 iPhone uses the system tab bar instead.
 struct FloatingNavigationBar: View {
     @Binding var selection: QibiRootTab
+    let searchSelected: Bool
     let search: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -11,8 +12,9 @@ struct FloatingNavigationBar: View {
     @ScaledMetric(relativeTo: .caption2) private var slotWidth: CGFloat = 56
     @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = 23
 
-    init(selection: Binding<QibiRootTab>, search: @escaping () -> Void) {
+    init(selection: Binding<QibiRootTab>, searchSelected: Bool = false, search: @escaping () -> Void) {
         _selection = selection
+        self.searchSelected = searchSelected
         self.search = search
     }
 
@@ -37,13 +39,14 @@ struct FloatingNavigationBar: View {
             Button(action: search) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: min(30, symbolSize + 2), weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(searchSelected ? QibiTheme.accent : Color.primary)
                     .frame(width: searchSide, height: searchSide)
                     .background { surface(Circle()) }
                     .contentShape(Circle())
             }
             .buttonStyle(DockPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel("搜索壁纸")
+            .accessibilityAddTraits(searchSelected ? .isSelected : [])
             .accessibilityIdentifier("navigation.search")
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -66,7 +69,7 @@ struct FloatingNavigationBar: View {
             .frame(width: slotWidth)
             .frame(minHeight: max(52, height - 8))
             .background {
-                if selection == tab {
+                if !searchSelected && selection == tab {
                     Capsule()
                         .fill(opaqueControls ? QibiTheme.canvas : QibiTheme.accent.opacity(0.16))
                         .overlay {
@@ -80,7 +83,7 @@ struct FloatingNavigationBar: View {
         }
         .buttonStyle(DockPressStyle(reduceMotion: reduceMotion))
         .accessibilityLabel(Text(tab.title))
-        .accessibilityAddTraits(selection == tab ? .isSelected : [])
+        .accessibilityAddTraits(!searchSelected && selection == tab ? .isSelected : [])
         .accessibilityIdentifier("navigation.tab.\(tab.rawValue)")
     }
 

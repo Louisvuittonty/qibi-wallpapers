@@ -1,10 +1,6 @@
 import SwiftUI
 import UIKit
 
-struct WallpaperSearchRoute: Hashable {
-    let query: String
-}
-
 enum WallpaperSearchHistory {
     private static let limit = 12
 
