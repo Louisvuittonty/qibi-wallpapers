@@ -35,6 +35,8 @@ GROUPS = {
     'feed-random': (480, 240, (UI + 'testPublicRandomKeepsScrollingAcrossSeedDrift',)),
     'random-auth': (650, 265, (UI + 'testAuthorizedSketchyRandomKeepsScrolling', UI + 'testAuthorizedAdultRandomKeepsScrolling')),
     'feed-return': (540, 300, (UI + 'testReturningFromSearchKeepsTheSameHomePageAndViewport',)),
+    'home-pager': (650, 400, (UI + 'testHomeWarmSwipesKeepBothFeedsAndViewports',)),
+    'search-header': (540, 300, (UI + 'testManualSearchAndSuggestionUseOneMatchingHeader',)),
     'home-touch': (540, 325, (UI + 'testHomeSortDragsStartingOnCardsNeverOpenDetail',)),
     'preview-authorization': (600, 390, (UI + 'testAuthorizedSensitiveDetailsUseTheStandardPreviewLoading',)),
     'preview-transition': (540, 300, (UI + 'testSlowPreviewCanScrollToRelatedWithoutLoadingBarAndKeepsActionsAligned',)),
@@ -49,7 +51,7 @@ GROUPS = {
 }
 # Authorization remains an alias for existing local callers, not a duplicate in all.
 GROUPS['authorization'] = GROUPS['purity-ui']
-VISUAL = {'home-scroll', 'home-dark', 'home-startup', 'feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'preview-transition', 'random-auth', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
+VISUAL = {'home-scroll', 'home-dark', 'home-startup', 'feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'preview-transition', 'random-auth', 'home-pager', 'search-header', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
 args = sys.argv[1:] or ['all']
 previews = args == ['all', '--previews']
 if not previews and args != ['all'] and (any(x not in GROUPS for x in args) or len(set(args)) != len(args)):

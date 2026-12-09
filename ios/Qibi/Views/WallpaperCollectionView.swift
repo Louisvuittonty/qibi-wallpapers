@@ -8,6 +8,7 @@ struct WallpaperCollectionView: View {
     let title: String
     let query: String
     private let style: Style
+    private let backFromSearch: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var access: AccessStore
@@ -22,10 +23,12 @@ struct WallpaperCollectionView: View {
     // A theme/search route must query the full matching catalogue instead.
     private let kind: FeedKind = .favorites
 
-    init(title: String, query: String, filters: SearchFilters = .init(), style: Style = .theme) {
+    init(title: String, query: String, filters: SearchFilters = .init(), style: Style = .theme,
+         backFromSearch: (() -> Void)? = nil) {
         self.title = title
         self.query = query
         self.style = style
+        self.backFromSearch = backFromSearch
         var visibleFilters = filters
         visibleFilters.minimum = .any
         if ![AspectRatioFilter.any, .landscape, .portrait].contains(visibleFilters.ratio) {
@@ -71,7 +74,8 @@ struct WallpaperCollectionView: View {
             .onChange(of: requestID) { _, _ in scroll.scrollTo("collection.top", anchor: .top) }
         }
         .background(QibiTheme.canvas.ignoresSafeArea())
-        .navigationTitle(title)
+        .navigationTitle(style == .theme ? title : "")
+        .navigationBarBackButtonHidden(style == .search)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsFilters) {
             FiltersView(filters: selection, entry: .collection) { selection = $0 }
@@ -92,13 +96,17 @@ struct WallpaperCollectionView: View {
             imageRetryEpoch &+= 1
             await refresh()
         }
-        .accessibilityAction(.escape) { dismiss() }
+        .accessibilityAction(.escape) { goBack() }
+    }
+
+    private func goBack() {
+        if let backFromSearch { backFromSearch() } else { dismiss() }
     }
 
     private var header: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Button { dismiss() } label: {
+                Button(action: goBack) {
                     controlImage("chevron.left")
                 }
                 .buttonStyle(.plain)

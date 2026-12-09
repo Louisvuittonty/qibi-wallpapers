@@ -4,11 +4,9 @@ import SwiftUI
 /// intentionally retained so an update never loses the user's authorized choices.
 @MainActor
 struct HomeView: View {
-    @ObservedObject var feed: FeedStore
+    let feed: HomeFeedShelf
     @EnvironmentObject private var access: AccessStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @GestureState private var horizontalSlide: CGFloat = 0
-    @State private var nativeHorizontalSlide: CGFloat = 0
     @AppStorage("discover.sort") private var kind: FeedKind = .latest
     @AppStorage("discover.category") private var categoryRaw = WallpaperCategory.all.rawValue
     @AppStorage("discover.minimum") private var minimumRaw = MinimumResolution.any.rawValue
@@ -16,13 +14,12 @@ struct HomeView: View {
     @AppStorage("discover.purity") private var purityRaw = PurityFilter.sfw.rawValue
     @AppStorage("home.topRange") private var range: TopRange = .oneWeek
     @AppStorage("home.showsPurity") private var showsPurity = true
-    @State private var imageRetryEpoch = 0
+    @State private var pages: [HomeFeedPage] = []
     @State private var showsFilters = false
     @State private var showsAccessSettings = false
     @State private var selectedWallpaper: Wallpaper?
-    private let sortOptions = FeedKind.allCases
 
-    init(feed: FeedStore) { self.feed = feed }
+    init(feed: HomeFeedShelf) { self.feed = feed }
 
     private var preferredFilters: SearchFilters {
         SearchFilters(category: WallpaperCategory(rawValue: categoryRaw) ?? .all,
@@ -37,50 +34,25 @@ struct HomeView: View {
         if !access.snapshot.canAccessSensitive { value.purity = .sfw }
         return value
     }
-    private var requestID: String {
-        [kind.rawValue, filters.category.rawValue, filters.minimum.rawValue,
-         filters.ratio.rawValue, filters.purity.rawValue, range.rawValue,
-         access.revision.uuidString].joined(separator: "\u{001F}")
-    }
-    private var request: FeedStore.Request {
-        let value = filters
-        return FeedStore.Request(query: "", kind: kind, filters: value,
-                                 access: value.purity.requiresSensitiveAccess ? access.snapshot : .publicOnly,
-                                 authorizationRevision: access.revision)
-    }
-    private var visible: [Wallpaper] {
-        let selection = request
-        guard feed.matches(selection) else { return [] }
-        return feed.wallpapers.filter { access.snapshot.canView($0) && selection.filters.purity.includes($0.purity) }
+    private func key(for sort: FeedKind) -> HomeFeedKey {
+        HomeFeedKey(kind: sort, filters: filters, authorizationRevision: access.revision)
     }
 
     var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    Color.clear.frame(height: 0).id("home.top").accessibilityHidden(true)
-                    notices
-                        .padding(.horizontal, 14)
-                    pagingSurface(
-                        WallpaperFeedResults(feed: feed, wallpapers: visible,
-                                             reload: refresh, paginate: paginate,
-                                             openWallpaper: openWallpaper)
-                            .padding(.top, 3)
-                            .padding(.bottom, 112)
-                    )
-                }
-                .frame(maxWidth: 1400)
-                .frame(maxWidth: .infinity)
+        let keys = FeedKind.allCases.map(key(for:))
+        HomePagingSurface(selection: $kind) { sort, size in
+            if let page = pages.first(where: { $0.key == key(for: sort) }) {
+                HomeFeedViewport(page: page, width: size.width, isActive: sort == kind,
+                                 notices: notices, open: openWallpaper)
+                    .id(page.key)
+            } else {
+                Color.clear
             }
-            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-            .scrollClipDisabled()
-            .accessibilityIdentifier("home.wallpaperScroll")
-            .qibiBrowseTopBar { homeHeader }
-            .onChange(of: requestID) { _, _ in scroll.scrollTo("home.top", anchor: .top) }
-            .refreshable {
-                imageRetryEpoch &+= 1
-                await refresh()
-            }
+        }
+        .background(QibiTheme.canvas.ignoresSafeArea())
+        .qibiBrowseTopBar { homeHeader }
+        .onChange(of: keys, initial: true) { _, _ in
+            pages = feed.pages(filters: filters, revision: access.revision)
         }
         .navigationTitle("首页")
         .toolbar(.hidden, for: .navigationBar)
@@ -99,12 +71,6 @@ struct HomeView: View {
                         }
                     }
             }
-        }
-        .environment(\.qibiImageRetryEpoch, imageRetryEpoch)
-        .task(id: requestID) {
-            guard !Task.isCancelled else { return }
-            // The scene owns the feed. A tab transition must not cancel its initial load.
-            await Task { await load(forceReload: false) }.value
         }
         .onAppear {
             #if DEBUG
@@ -161,67 +127,15 @@ struct HomeView: View {
         purityRaw = preferredFilters.purity.toggling(value).rawValue
     }
 
-    private func openWallpaper(_ wallpaper: Wallpaper) {
-        let selection = request
-        guard selectedWallpaper == nil, feed.matches(selection),
-              selection.filters.purity.includes(wallpaper.purity), access.snapshot.canView(wallpaper),
+    private func openWallpaper(_ wallpaper: Wallpaper, page: HomeFeedPage) {
+        guard selectedWallpaper == nil, page.key == key(for: kind),
+              page.feed.matches(page.key.request(access: access.snapshot)),
+              page.key.filters.purity.includes(wallpaper.purity), access.snapshot.canView(wallpaper),
               !BlockedWallpaperStore.shared.contains(wallpaper.id) else { return }
         selectedWallpaper = wallpaper
     }
 
-    private func chooseSort(_ value: FeedKind) {
-        guard kind != value else { return }
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { kind = value }
-    }
-
-    @ViewBuilder private func pagingSurface<Content: View>(_ content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            // Measure in window space: the grid can move while the finger is down.
-            content.offset(x: reduceMotion ? 0 : nativeHorizontalSlide)
-                .gesture(HomeGridPan(slide: { nativeHorizontalSlide = slideOffset(for: $0) },
-                                     finish: { travel, prediction in
-                                         nativeHorizontalSlide = 0
-                                         completePage(travel, prediction: prediction)
-                                     }, cancel: { nativeHorizontalSlide = 0 }))
-        } else {
-            content.offset(x: reduceMotion ? 0 : horizontalSlide)
-                .simultaneousGesture(feedPagingGesture)
-        }
-    }
-
-    private func slideOffset(for travel: CGFloat) -> CGFloat {
-        // A small elastic response at either end never changes the sort.
-        guard !reduceMotion else { return 0 }
-        return travel * (neighboringSort(for: travel) == nil ? 0.12 : 0.82)
-    }
-
-    private func completePage(_ travel: CGFloat, prediction: CGFloat) {
-        guard abs(travel) > 20, abs(travel) >= 54 || (travel * prediction > 0 && abs(prediction) >= 110),
-              let next = neighboringSort(for: travel) else { return }
-        chooseSort(next)
-    }
-
-    /// iOS 17 compatibility: card taps do not carry separate drag recognizers.
-    private var feedPagingGesture: some Gesture {
-        DragGesture(minimumDistance: 22, coordinateSpace: .global)
-            .updating($horizontalSlide) { value, slide, _ in
-                slide = self.isHorizontal(value.translation) ? self.slideOffset(for: value.translation.width) : 0
-            }
-            .onEnded { value in
-                guard isHorizontal(value.translation) else { return }
-                completePage(value.translation.width, prediction: value.predictedEndTranslation.width)
-            }
-    }
-
-    private func isHorizontal(_ movement: CGSize) -> Bool {
-        abs(movement.width) > max(20, abs(movement.height) * 1.65)
-    }
-
-    private func neighboringSort(for horizontal: CGFloat) -> FeedKind? {
-        guard horizontal != 0, let index = sortOptions.firstIndex(of: kind) else { return nil }
-        let next = index + (horizontal < 0 ? 1 : -1)
-        return sortOptions.indices.contains(next) ? sortOptions[next] : nil
-    }
+    private func chooseSort(_ value: FeedKind) { kind = value }
 
     @ViewBuilder private var notices: some View {
         if let notice = access.authorizationNotice {
@@ -242,28 +156,93 @@ struct HomeView: View {
         // Home owns the ranking period; all home modes deliberately use descending order.
     }
 
-    private func refresh() async { await load(forceReload: true) }
+}
 
-    private func load(forceReload: Bool) async {
-        guard !Task.isCancelled else { return }
+@MainActor
+private struct HomeFeedViewport<Notice: View>: View {
+    let page: HomeFeedPage
+    let width: CGFloat
+    let isActive: Bool
+    let notices: Notice
+    let open: (Wallpaper, HomeFeedPage) -> Void
+    @ObservedObject private var feed: FeedStore
+    @EnvironmentObject private var access: AccessStore
+    @State private var imageRetryEpoch = 0
+
+    init(page: HomeFeedPage, width: CGFloat, isActive: Bool, notices: Notice,
+         open: @escaping (Wallpaper, HomeFeedPage) -> Void) {
+        self.page = page
+        self.width = width
+        self.isActive = isActive
+        self.notices = notices
+        self.open = open
+        _feed = ObservedObject(wrappedValue: page.feed)
+    }
+
+    private var request: FeedStore.Request { page.key.request(access: access.snapshot) }
+    private var currentGrant: Bool { access.revision == page.key.authorizationRevision }
+    private var visible: [Wallpaper] {
+        guard currentGrant, feed.matches(request) else { return [] }
+        return feed.wallpapers.filter {
+            page.key.filters.purity.includes($0.purity) && access.snapshot.canView($0)
+        }
+    }
+
+    var body: some View {
+        let gridWidth = min(1400, width)
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                notices.padding(.horizontal, 14)
+                WallpaperFeedResults(feed: feed, wallpapers: visible, reload: refresh, paginate: paginate,
+                                     openWallpaper: { open($0, page) }, fixedGridWidth: gridWidth,
+                                     awaitingFirstPage: !feed.matches(request), automaticPagination: isActive)
+                    .padding(.top, 3)
+                    .padding(.bottom, 112)
+            }
+            .frame(width: gridWidth)
+            .frame(maxWidth: .infinity)
+            .background {
+                HomeViewportBookmark(page: page).frame(width: 0, height: 0)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .scrollClipDisabled()
+        .accessibilityIdentifier("home.wallpaperScroll")
+        .refreshable {
+            imageRetryEpoch &+= 1
+            await refresh()
+        }
+        .environment(\.qibiImageRetryEpoch, imageRetryEpoch)
+        .task(id: isActive) {
+            guard isActive, currentGrant, !Task.isCancelled else { return }
+            let selection = request
+            // Switching sorts/tabs does not cancel a request already in flight.
+            await Task {
+                guard currentGrant else { return }
+                await feed.loadIfNeeded(selection)
+                reportError(for: selection)
+            }.value
+        }
+    }
+
+    private func refresh() async {
+        guard currentGrant, isActive, !Task.isCancelled else { return }
         let selection = request
-        if forceReload { await feed.reload(selection) }
-        else { await feed.loadIfNeeded(selection) }
-        reportLoadError(for: selection)
+        await feed.reload(selection)
+        reportError(for: selection)
     }
 
     private func paginate() async {
-        guard !Task.isCancelled else { return }
+        guard currentGrant, isActive, !Task.isCancelled else { return }
         let selection = request
-        guard feed.matches(selection) else { await load(forceReload: false); return }
+        guard feed.matches(selection) else { return }
         await feed.loadMore()
-        reportLoadError(for: selection)
+        reportError(for: selection)
     }
 
-    private func reportLoadError(for selection: FeedStore.Request) {
-        guard !Task.isCancelled, feed.matches(selection), selection.access.hasAPIKey,
-              let revision = selection.authorizationRevision else { return }
-        access.reportAuthorizationFailure(feed.apiError, for: revision)
+    private func reportError(for selection: FeedStore.Request) {
+        guard currentGrant, !Task.isCancelled, feed.matches(selection), selection.access.hasAPIKey else { return }
+        access.reportAuthorizationFailure(feed.apiError, for: page.key.authorizationRevision)
     }
 }
 
@@ -277,6 +256,9 @@ struct WallpaperFeedResults: View {
     let reload: () async -> Void
     let paginate: () async -> Void
     var openWallpaper: ((Wallpaper) -> Void)? = nil
+    var fixedGridWidth: CGFloat? = nil
+    var awaitingFirstPage = false
+    var automaticPagination = true
 
     var body: some View {
         // Both Home and WallpaperCollectionView pass their access-filtered results here.
@@ -286,7 +268,7 @@ struct WallpaperFeedResults: View {
         // Near-viewport prefetch is permitted; failures still require an explicit retry.
         return LazyVStack(spacing: 12) {
             if visible.isEmpty {
-                if feed.isLoading {
+                if awaitingFirstPage || feed.isLoading {
                     VStack(spacing: 14) {
                         ProgressView()
                         Text("正在加载壁纸…").font(.subheadline).foregroundStyle(.secondary)
@@ -315,7 +297,7 @@ struct WallpaperFeedResults: View {
                     }
                 }
             } else {
-                WallpaperGrid(wallpapers: visible, openWallpaper: openWallpaper)
+                WallpaperGrid(wallpapers: visible, openWallpaper: openWallpaper, fixedWidth: fixedGridWidth)
                 if let message = feed.errorMessage {
                     InlineNotice(message: message).padding(.horizontal, 10)
                 }
@@ -334,7 +316,7 @@ struct WallpaperFeedResults: View {
                     .accessibilityIdentifier("feed.loadMore")
                     .id(feed.pageRevision)
                     .onAppear {
-                        if !feed.isLoading && feed.errorMessage == nil {
+                        if automaticPagination && !feed.isLoading && feed.errorMessage == nil {
                             Task { await paginate() }
                         }
                     }

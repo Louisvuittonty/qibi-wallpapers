@@ -3,6 +3,61 @@ import XCTest
 
 @MainActor
 final class HomeFeedRankingTests: XCTestCase {
+    func testWarmHomeFeedsKeepTheirPagesSeedAndIndependentOffsets() async throws {
+        let api = HomeRankingFixtureAPI()
+        let shelf = HomeFeedShelf(api: api)
+        let revision = UUID()
+        let filters = SearchFilters(purity: .sketchyOnly)
+        let access = APIAccess(apiKey: "QibiHomeOfflineDummyKey0001", allowsSensitive: true)
+        let pages = shelf.pages(filters: filters, revision: revision)
+        XCTAssertEqual(pages.count, 6)
+        let random = try XCTUnwrap(pages.first { $0.key.kind == .random })
+        let hot = try XCTUnwrap(pages.first { $0.key.kind == .popular })
+        let request = random.key.request(access: access)
+        await random.feed.loadIfNeeded(request)
+        await hot.feed.loadIfNeeded(hot.key.request(access: access))
+        random.verticalOffset = 480
+        hot.verticalOffset = 96
+        let again = shelf.pages(filters: filters, revision: revision)
+        XCTAssertTrue(again.first { $0.key.kind == .random } === random)
+        await random.feed.loadIfNeeded(request)
+        await random.feed.loadMore()
+        await hot.feed.loadIfNeeded(hot.key.request(access: access))
+        XCTAssertEqual(random.verticalOffset, 480)
+        XCTAssertEqual(hot.verticalOffset, 96)
+        XCTAssertEqual(random.feed.wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+        XCTAssertEqual(hot.feed.wallpapers.map(\.id), ["aaaaaa"])
+        let calls = await api.recorded()
+        XCTAssertEqual(calls.map(\.kind), [.random, .popular, .random])
+        XCTAssertEqual(calls.map(\.page), [1, 1, 2])
+        XCTAssertNotNil(calls.first?.seed)
+        XCTAssertEqual(calls.first?.seed, calls.last?.seed)
+        XCTAssertTrue(calls.allSatisfy { $0.access == access && $0.filters.purity == .sketchyOnly })
+    }
+
+    func testOnlyLeaderboardIsReplacedByPeriodChangeAndOldGrantsArePurged() async throws {
+        let api = HomeRankingFixtureAPI()
+        let shelf = HomeFeedShelf(api: api)
+        let revision = UUID()
+        let initial = shelf.pages(filters: SearchFilters(topRange: .oneWeek), revision: revision)
+        let latest = try XCTUnwrap(initial.first { $0.key.kind == .latest })
+        let ranking = try XCTUnwrap(initial.first { $0.key.kind == .toplist })
+        await latest.feed.loadIfNeeded(latest.key.request(access: .publicOnly))
+        await ranking.feed.loadIfNeeded(ranking.key.request(access: .publicOnly))
+        latest.verticalOffset = 175
+        let changed = shelf.pages(filters: SearchFilters(topRange: .oneYear), revision: revision)
+        XCTAssertTrue(changed.first { $0.key.kind == .latest } === latest)
+        XCTAssertFalse(changed.first { $0.key.kind == .toplist } === ranking)
+        XCTAssertTrue(ranking.feed.wallpapers.isEmpty)
+        XCTAssertEqual(latest.verticalOffset, 175)
+        let replacement = UUID()
+        let new = shelf.pages(filters: SearchFilters(), revision: replacement)
+        shelf.discardStaleAuthorization(keeping: replacement)
+        XCTAssertTrue(shelf.pages(filters: SearchFilters(), revision: replacement).first === new.first)
+        XCTAssertTrue(latest.feed.wallpapers.isEmpty)
+        XCTAssertEqual(latest.verticalOffset, 0)
+    }
+
     func testMostFavoritesAndViewsKeepFiltersAndDescendingOrderAcrossPages() async {
         for kind in [FeedKind.favorites, .views] {
             for category in WallpaperCategory.allCases {

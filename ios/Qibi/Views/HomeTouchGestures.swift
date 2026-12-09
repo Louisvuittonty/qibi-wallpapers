@@ -2,63 +2,6 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Directions are decided before the gesture begins, so its horizontal pan
-/// can win without stealing vertical scrolling or a stationary long press.
-@available(iOS 18.0, *)
-@MainActor
-struct HomeGridPan: UIGestureRecognizerRepresentable {
-    let slide: (CGFloat) -> Void
-    let finish: (CGFloat, CGFloat) -> Void
-    let cancel: () -> Void
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func makeUIGestureRecognizer(context: Context) -> HomeGridPanRecognizer {
-        let recognizer = HomeGridPanRecognizer()
-        recognizer.maximumNumberOfTouches = 1
-        recognizer.cancelsTouchesInView = true
-        recognizer.delegate = context.coordinator
-        return recognizer
-    }
-
-    func handleUIGestureRecognizerAction(_ recognizer: HomeGridPanRecognizer, context: Context) {
-        let window = recognizer.view?.window
-        let movement = recognizer.translation(in: window)
-        switch recognizer.state {
-        case .began, .changed:
-            slide(movement.x)
-        case .ended:
-            let velocity = recognizer.velocity(in: window).x
-            finish(movement.x, movement.x + velocity * 0.15)
-        case .cancelled, .failed:
-            cancel()
-        default:
-            break
-        }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let recognizer = recognizer as? HomeGridPanRecognizer else { return false }
-            let window = recognizer.view?.window
-            let travel = recognizer.translation(in: window)
-            let direction = abs(travel.x) + abs(travel.y) > 0.5 ? travel : recognizer.velocity(in: window)
-            return abs(direction.x) > abs(direction.y) * 1.65
-        }
-
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            // Let the direction check decide before the surrounding scroll view
-            // begins. Do not override system edge gestures or context menus.
-            guard let scroll = other.view as? UIScrollView else { return false }
-            return other === scroll.panGestureRecognizer
-        }
-    }
-}
-
-@MainActor
-final class HomeGridPanRecognizer: UIPanGestureRecognizer { }
-
 @available(iOS 18.0, *)
 @MainActor
 struct HomeCardTap: UIGestureRecognizerRepresentable {
@@ -112,10 +55,6 @@ final class HomeCardTapRecognizer: UITapGestureRecognizer {
         origin = nil
         beganAt = 0
         super.reset()
-    }
-
-    override func shouldRequireFailure(of otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        otherGestureRecognizer is HomeGridPanRecognizer || super.shouldRequireFailure(of: otherGestureRecognizer)
     }
 
     private func isWithinTapSlop(_ touch: UITouch) -> Bool {

@@ -127,6 +127,7 @@ struct WallpaperGrid: View {
     let wallpapers: [Wallpaper]
     var showsFavoriteBadge = true
     var openWallpaper: ((Wallpaper) -> Void)? = nil
+    var fixedWidth: CGFloat? = nil
     @EnvironmentObject private var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
     @State private var containerWidth: CGFloat = 0
@@ -139,14 +140,15 @@ struct WallpaperGrid: View {
                                aspectRatio: MasonryLayout.aspectRatio(width: $0.dimensionX,
                                                                       height: $0.dimensionY))
         }
+        let gridWidth = fixedWidth ?? containerWidth
         let plan = MasonryLayout.plan(
-            items: items, containerWidth: Double(containerWidth),
-            columnCount: MasonryLayout.columnCount(containerWidth: Double(containerWidth),
+            items: items, containerWidth: Double(gridWidth),
+            columnCount: MasonryLayout.columnCount(containerWidth: Double(gridWidth),
                                                    isTablet: UIDevice.current.userInterfaceIdiom == .pad)
         )
 
         Group {
-            if containerWidth > 0, !visible.isEmpty {
+            if gridWidth > 0, !visible.isEmpty {
                 HStack(alignment: .top, spacing: CGFloat(plan.spacing)) {
                     ForEach(plan.columns.indices, id: \.self) { column in
                         LazyVStack(spacing: CGFloat(plan.spacing)) {
@@ -167,12 +169,14 @@ struct WallpaperGrid: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background {
-            GeometryReader { geometry in
-                Color.clear
-                    .onChange(of: geometry.size.width, initial: true) { _, width in
-                        guard width.isFinite, width > 0, containerWidth != width else { return }
-                        containerWidth = width
-                    }
+            if fixedWidth == nil {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onChange(of: geometry.size.width, initial: true) { _, width in
+                            guard width.isFinite, width > 0, containerWidth != width else { return }
+                            containerWidth = width
+                        }
+                }
             }
         }
     }
@@ -186,7 +190,7 @@ struct WallpaperGrid: View {
                 card.gesture(HomeCardTap { openWallpaper(wallpaper) })
             } else {
                 // On iOS 17 use a tap recognizer, never a NavigationLink competing
-                // with the outer pager. A separate card drag would steal scrolling.
+                // with the native paging scroll view.
                 card.onTapGesture { openWallpaper(wallpaper) }
             }
         } else {

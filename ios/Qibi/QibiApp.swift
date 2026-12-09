@@ -58,7 +58,7 @@ private struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     // The native search tab can suspend or rebuild the Home view hierarchy.
     // Keep its loaded feed at the scene root, separate from search results.
-    @StateObject private var homeFeed = FeedStore()
+    @StateObject private var homeFeed = HomeFeedShelf()
     @State private var selectedTab: QibiRootTab
     @State private var storageError: String?
     @State private var showsStorageError = false
@@ -69,7 +69,7 @@ private struct RootView: View {
     // query that the search root will show when the user goes back.
     @State private var resultSearchDraft = ""
     @State private var nativeSearchPresented = false
-    @State private var searchPath: [WallpaperSearchRoute] = []
+    @State private var searchResult: WallpaperSearchRoute?
 
     init() {
         #if DEBUG
@@ -86,7 +86,7 @@ private struct RootView: View {
         tabs
             .onChange(of: access.revision) { _, revision in
                 homeFeed.discardStaleAuthorization(keeping: revision)
-                searchPath.removeAll()
+                searchResult = nil
                 nativeSearchPresented = false
             }
             .task { await access.restoreSavedAccessIfNeeded() }
@@ -128,7 +128,7 @@ private struct RootView: View {
         .searchable(text: nativeSearchText, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
         .onSubmit(of: .search) { submitSearch(nativeSearchText.wrappedValue) }
         .tabViewSearchActivation(.automatic)
-        .searchToolbarBehavior(searchPath.isEmpty ? .automatic : .minimize)
+        .searchToolbarBehavior(searchResult == nil ? .automatic : .minimize)
         .tabBarMinimizeBehavior(.never)
     }
 
@@ -146,9 +146,9 @@ private struct RootView: View {
     }
 
     private var nativeSearchText: Binding<String> {
-        Binding(get: { searchPath.isEmpty ? searchDraft : resultSearchDraft }, set: { text in
+        Binding(get: { searchResult == nil ? searchDraft : resultSearchDraft }, set: { text in
             guard showsSearch else { return }
-            if searchPath.isEmpty { searchDraft = text } else { resultSearchDraft = text }
+            if searchResult == nil { searchDraft = text } else { resultSearchDraft = text }
         })
     }
 
@@ -175,16 +175,23 @@ private struct RootView: View {
     }
 
     private func searchStack(usesNativeField: Bool) -> some View {
-        NavigationStack(path: $searchPath) {
-            WallpaperSearchView(draft: $searchDraft, historyJSON: $searchHistory,
-                                usesNativeField: usesNativeField,
-                                isNativeFieldActive: showsSearch && searchPath.isEmpty,
-                                submit: submitSearch, close: leaveSearch)
-                .toolbar(usesNativeField ? .automatic : .hidden, for: .tabBar)
-                .navigationDestination(for: WallpaperSearchRoute.self) { route in
-                    WallpaperCollectionView(title: route.query, query: route.query, style: .search)
-                        .toolbar(usesNativeField ? .automatic : .hidden, for: .tabBar)
+        NavigationStack {
+            // Entry and results are two states of one search root. Native
+            // keyboard submission must not push a second system header.
+            Group {
+                if let route = searchResult {
+                    WallpaperCollectionView(title: route.query, query: route.query, style: .search,
+                                            backFromSearch: closeSearchResults)
+                        .id(route)
+                } else {
+                    WallpaperSearchView(draft: $searchDraft, historyJSON: $searchHistory,
+                                        usesNativeField: usesNativeField,
+                                        isNativeFieldActive: showsSearch,
+                                        submit: submitSearch, close: leaveSearch)
                 }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar(usesNativeField ? .automatic : .hidden, for: .tabBar)
         }
         .id(access.revision)
     }
@@ -192,19 +199,26 @@ private struct RootView: View {
     private func submitSearch(_ value: String) {
         let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard showsSearch, !query.isEmpty else { return }
-        if let updated = WallpaperSearchHistory.record(query, in: searchHistory) { searchHistory = updated }
-        // Only a real submit opens/replaces results. Back always leads to the
-        // search root with the last submitted term, not another results page.
-        searchPath = [WallpaperSearchRoute(query: query)]
-        searchDraft = query
-        resultSearchDraft = ""
+        // Capture the term before dismissing native editing. An empty field
+        // write during dismissal can only affect its own draft, not the route.
         nativeSearchPresented = false
+        if let updated = WallpaperSearchHistory.record(query, in: searchHistory) { searchHistory = updated }
+        searchDraft = query
+        searchResult = WallpaperSearchRoute(query: query)
+        resultSearchDraft = ""
+    }
+
+    private func closeSearchResults() {
+        nativeSearchPresented = false
+        if let route = searchResult { searchDraft = route.query }
+        searchResult = nil
+        resultSearchDraft = ""
     }
 
     private func leaveSearch() {
         showsSearch = false
         nativeSearchPresented = false
-        searchPath.removeAll()
+        searchResult = nil
         searchDraft = ""
         resultSearchDraft = ""
     }

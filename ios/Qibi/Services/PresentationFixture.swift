@@ -8,6 +8,7 @@ enum PresentationFixture {
     static let enabled = ProcessInfo.processInfo.arguments.contains("--qibi-test-presentation")
     static let holdsOriginal = ProcessInfo.processInfo.arguments.contains("--qibi-test-hold-original")
     static let exercisesFeedContinuity = ProcessInfo.processInfo.arguments.contains("--qibi-test-feed-continuity")
+    static let exercisesHomePager = ProcessInfo.processInfo.arguments.contains("--qibi-test-home-pager")
     static let host = "qibi-ui-fixture.invalid"
     static let authorizedPreview = enabled && ProcessInfo.processInfo.arguments.contains("--qibi-test-authorized-preview")
     // Sentinel for the offline URLProtocol only; this is not a Wallhaven credential.
@@ -44,6 +45,10 @@ enum PresentationFixture {
             lock.lock()
             defer { lock.unlock() }
             if page == 1 { count[sorting, default: 0] += 1 }
+            if exercisesHomePager {
+                let base = ["date_added": 200, "hot": 600][sorting] ?? 1000
+                return (count[sorting] ?? 0) > 1 ? base + 2000 : base
+            }
             return (count[sorting] ?? 0) > 1 ? 800 : 200
         }
     }

@@ -336,6 +336,99 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, query, "Deleting a history entry must not erase the draft")
     }
 
+    func testManualSearchAndSuggestionUseOneMatchingHeader() throws {
+        let app = launch(preferences: ["-appearance": "1", "-search.history": "[]"],
+                         extraArguments: ["--qibi-test-presentation"])
+        try tap(searchTab(in: app), "native search")
+        let entry = app.scrollViews["search.screen"].firstMatch
+        let field = app.searchFields["search.field"].firstMatch
+        try ready(field, "native input")
+        let window = try XCTUnwrap(app.windows.containing(.searchField, identifier: "search.field").firstMatch)
+        let back = window.buttons["collection.back"].firstMatch
+        let title = window.staticTexts["collection.title"].firstMatch
+        let fold = window.buttons["collection.togglePurity"].firstMatch
+        func checkedHeader(_ term: String) throws -> CGRect {
+            try ready(back, "single custom result back")
+            try visible(title, "single result title")
+            try ready(fold, "result expansion button")
+            XCTAssertEqual(title.label, "“\(term)” 的搜索结果")
+            let nodes = flatten(try window.snapshot())
+            let header = nodes.filter { $0.identifier == "collection.back" && !$0.frame.isEmpty }
+            XCTAssertEqual(header.count, 1)
+            XCTAssertFalse(nodes.contains { node in
+                node.elementType == .navigationBar && node.frame.height > 10 && node.frame.intersects(window.frame)
+            }, "No second system navigation bar above the results")
+            XCTAssertFalse(nodes.contains { node in
+                node.elementType == .staticText && node.label == term && node.frame.midY < title.frame.minY
+                    && !node.frame.isEmpty
+            }, "No bare query title above the shared title")
+            return back.frame
+        }
+        try tap(entry.buttons["search.suggestion.nature"].firstMatch, "built-in suggestion")
+        let suggestedFrame = try checkedHeader("nature")
+        attach("search-header-suggested", in: app)
+        try tap(back, "return to search entry")
+        try ready(field, "restored native input")
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        try visible(keyboard, "software keyboard for manual entry")
+        if let value = field.value as? String, value == "nature" {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+        }
+        field.typeText("cos")
+        try expect("typed term is still in the editing field") { field.value as? String == "cos" }
+        XCTAssertFalse(back.exists, "Typing must not navigate until submit")
+        let submit = keyboard.buttons.matching(NSPredicate(format: "label IN %@", ["搜索", "Search", "search"])).firstMatch
+        if submit.exists { try tap(submit, "keyboard Search") } else { field.typeText("\n") }
+        try expect("keyboard dismisses after submitting") { !keyboard.exists }
+        let manualFrame = try checkedHeader("cos")
+        XCTAssertEqual(manualFrame.midY, suggestedFrame.midY, accuracy: 3, "No extra height above the real header")
+        XCTAssertEqual(manualFrame.midX, suggestedFrame.midX, accuracy: 3)
+        attach("search-header-manual", in: app)
+        try tap(back, "one back returns directly to the entry")
+        try ready(entry.buttons["search.history.cos"].firstMatch, "recorded manual term")
+        XCTAssertFalse(title.exists)
+    }
+
+    func testHomeWarmSwipesKeepBothFeedsAndViewports() throws {
+        let app = launch(preferences: ["-home.showsPurity": "NO", "-appearance": "1"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-feed-continuity", "--qibi-test-home-pager"])
+        let latest = sort("latest", in: app), hot = sort("popular", in: app)
+        try ready(latest, "latest sort control")
+        if !latest.isSelected { try tap(latest, "start with Latest") }
+        let scroll = app.scrollViews["home.wallpaperScroll"].firstMatch
+        try ready(scroll.buttons["wallpaper.qa0200"].firstMatch, "Latest's first response")
+        let firstID = "qa0213", secondID = "qa0613"
+        func card(_ id: String) -> XCUIElement { scroll.buttons["wallpaper.\(id)"].firstMatch }
+        func swipe(left: Bool) {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.89 : 0.11, dy: 0.54))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.11 : 0.89, dy: 0.54))
+            start.press(forDuration: 0.03, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.06)
+        }
+        try scrollToNewFixtureCard(firstID, in: scroll, reason: "scroll Latest to page two")
+        let firstY = card(firstID).frame.midY
+        attach("home-pager-latest-before", in: app)
+        swipe(left: true)
+        try selected(hot, "swipe to Hot")
+        try ready(card("qa0600"), "Hot has its own response")
+        try scrollToNewFixtureCard(secondID, in: scroll, reason: "scroll Hot independently")
+        let secondY = card(secondID).frame.midY
+        attach("home-pager-hot-before", in: app)
+        // The fixture changes its whole dataset on any repeated page-one request.
+        // Do not tap, scroll or refresh to recover the previously visible card.
+        swipe(left: false)
+        try selected(latest, "swipe back to Latest")
+        try ready(card(firstID), "same Latest card without another vertical gesture")
+        XCTAssertEqual(card(firstID).frame.midY, firstY, accuracy: 4)
+        attach("home-pager-latest-return", in: app)
+        swipe(left: true)
+        try selected(hot, "revisit Hot")
+        try ready(card(secondID), "same Hot card without another vertical gesture")
+        XCTAssertEqual(card(secondID).frame.midY, secondY, accuracy: 4)
+        XCTAssertFalse(app.buttons["detail.back"].firstMatch.exists)
+        attach("home-pager-hot-return", in: app)
+    }
+
     func testPublicRandomKeepsScrollingAcrossSeedDrift() throws {
         let app = launch(preferences: ["-discover.sort": "random", "-home.showsPurity": "NO", "-appearance": "1"],
                          extraArguments: ["--qibi-test-presentation", "--qibi-test-feed-continuity"])
@@ -448,13 +541,13 @@ final class HomeNavigationUITests: XCTestCase {
             start.press(forDuration: 0.015, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)),
                         withVelocity: velocity, thenHoldForDuration: 0.03)
         }
-        drag(on: trailing, dx: -164, dy: 3)
+        drag(on: trailing, fractionX: 0.8, dx: -app.frame.width * 0.55, dy: 3)
         try selected(sort("popular", in: app), "drag left on a card switches to Hot")
         XCTAssertFalse(back.exists, "A left drag must not open detail")
         try ready(leading, "newly selected feed still has hittable cards")
         attach("home-touch-after-left", in: app)
 
-        drag(on: leading, dx: 164, dy: -3)
+        drag(on: leading, fractionX: 0.2, dx: app.frame.width * 0.55, dy: -3)
         try selected(sort("latest", in: app), "drag right on a card switches back to Latest")
         XCTAssertFalse(back.exists, "A right drag must not open detail")
         try ready(trailing, "second switch still remains in Home")

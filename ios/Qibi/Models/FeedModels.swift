@@ -178,7 +178,7 @@ enum PurityFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct SearchFilters: Equatable, Sendable {
+struct SearchFilters: Hashable, Sendable {
     var category: WallpaperCategory = .all
     var minimum: MinimumResolution = .any
     var ratio: AspectRatioFilter = .any
