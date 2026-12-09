@@ -24,7 +24,8 @@ EVIDENCE = {
         'home-pager-latest-before', 'home-pager-hot-before', 'home-pager-latest-return', 'home-pager-hot-return',
     )},
     'search-header': {'testManualSearchAndSuggestionUseOneMatchingHeader': (
-        'search-header-entry', 'search-header-suggested', 'search-header-manual',
+        'search-header-home', 'search-header-entry', 'search-header-suggested',
+        'search-header-typing', 'search-header-manual', 'search-header-entry-return',
     )},
     'home-touch': {'testHomeSortDragsStartingOnCardsNeverOpenDetail': (
         'home-touch-after-left', 'home-touch-after-right', 'home-touch-detail-from-tap',

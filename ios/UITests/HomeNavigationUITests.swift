@@ -338,14 +338,41 @@ final class HomeNavigationUITests: XCTestCase {
     func testManualSearchAndSuggestionUseOneMatchingHeader() throws {
         let app = launch(preferences: ["-appearance": "1", "-search.history": "[]"],
                          extraArguments: ["--qibi-test-presentation"])
+        try requireFullDock(in: app)
+        let beforeY = self.tab(.home, in: app).frame.midY
+        attach("search-header-home", in: app)
         try tap(searchTab(in: app), "native search")
         let entry = app.scrollViews["search.screen"].firstMatch
         let field = id("search.field", in: app)
-        try ready(field, "native input")
         let window = app.windows.element(boundBy: 0)
         try visible(window, "main content window")
-        XCTAssertFalse(app.keyboards.firstMatch.exists, "Opening Search must not focus the field")
+        func currentEditors() throws -> [XCUIElementSnapshot] {
+            let bounds = app.frame
+            return flatten(try window.snapshot()).filter {
+                ($0.elementType == .searchField || $0.elementType == .textField) &&
+                    $0.frame.width > 30 && $0.frame.height > 18 && bounds.contains($0.frame)
+            }
+        }
+        func checkCollapsedEntry() throws {
+            try ready(field, "the sole system search field")
+            let previous = self.tab(.home, in: app)
+            try ready(previous, "left compact Home return button")
+            XCTAssertFalse(self.tab(.favorites, in: app).isHittable, "Favorites must be folded out of the search-entry dock")
+            XCTAssertFalse(self.tab(.settings, in: app).isHittable, "Settings must be folded out of the search-entry dock")
+            XCTAssertFalse(app.keyboards.firstMatch.exists, "Selecting Search doesn't focus the field")
+            XCTAssertEqual(try currentEditors().count, 1, "Never draw a second search input above the dock")
+            XCTAssertEqual(previous.frame.midY, field.frame.midY, accuracy: 12, "Compact Home and search field share one row")
+            XCTAssertEqual(field.frame.midY, beforeY, accuracy: 16, "The old dock row becomes the input row")
+            XCTAssertLessThan(previous.frame.maxX, field.frame.minX + 4, "Home sits to the left of the field")
+            XCTAssertGreaterThan(field.frame.width, app.frame.width * 0.53, "The field expands into the right-hand space")
+        }
+        try checkCollapsedEntry()
         attach("search-header-entry", in: app)
+        try tap(self.tab(.home, in: app), "the compact button returns to the previous root")
+        try ready(app.scrollViews["home.wallpaperScroll"].firstMatch, "back to Home from the compact bar")
+        try requireFullDock(in: app)
+        try tap(searchTab(in: app), "open Search a second time")
+        try checkCollapsedEntry()
         let back = window.buttons["collection.back"].firstMatch
         let title = window.staticTexts["collection.title"].firstMatch
         let fold = window.buttons["collection.togglePurity"].firstMatch
@@ -364,13 +391,16 @@ final class HomeNavigationUITests: XCTestCase {
                 node.elementType == .staticText && node.label == term && node.frame.midY < title.frame.minY
                     && !node.frame.isEmpty
             }, "No bare query title above the shared title")
+            try requireFullDock(in: app)
+            XCTAssertTrue(try currentEditors().isEmpty, "Results have a search glyph, not a second search field")
+            XCTAssertFalse(field.isHittable)
             return back.frame
         }
         try tap(entry.buttons["search.suggestion.nature"].firstMatch, "built-in suggestion")
         let suggestedFrame = try checkedHeader("nature")
         attach("search-header-suggested", in: app)
         try tap(back, "return to search entry")
-        try ready(field, "restored native input")
+        try checkCollapsedEntry()
         field.tap()
         let keyboard = app.keyboards.firstMatch
         try visible(keyboard, "software keyboard for manual entry")
@@ -380,8 +410,9 @@ final class HomeNavigationUITests: XCTestCase {
         field.typeText("cos")
         try expect("typed term is still in the editing field") { field.value as? String == "cos" }
         XCTAssertFalse(back.exists, "Typing must not navigate until submit")
+        attach("search-header-typing", in: app)
         let submit = keyboard.buttons.matching(NSPredicate(format: "label IN %@", ["搜索", "Search", "search"])).firstMatch
-        if submit.exists { try tap(submit, "keyboard Search") } else { field.typeText("\n") }
+        try tap(submit, "real keyboard Search key")
         try expect("keyboard dismisses after submitting") { !keyboard.exists }
         let manualFrame = try checkedHeader("cos")
         XCTAssertEqual(manualFrame.midY, suggestedFrame.midY, accuracy: 3, "No extra height above the real header")
@@ -390,6 +421,8 @@ final class HomeNavigationUITests: XCTestCase {
         try tap(back, "one back returns directly to the entry")
         try ready(entry.buttons["search.history.cos"].firstMatch, "recorded manual term")
         XCTAssertFalse(title.exists)
+        try checkCollapsedEntry()
+        attach("search-header-entry-return", in: app)
     }
 
     func testSearchKeepsResultsAcrossHomeAndFavorites() throws {

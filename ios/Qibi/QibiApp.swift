@@ -65,6 +65,7 @@ private struct RootView: View {
     @AppStorage("search.history") private var searchHistory = "[]"
     @State private var showsSearch: Bool
     @State private var searchDraft = ""
+    @State private var nativeSearchPresented = false
     @State private var searchResult: CollectionBrowsingSession?
 
     init() {
@@ -83,6 +84,7 @@ private struct RootView: View {
             .onChange(of: access.revision) { _, revision in
                 homeFeed.discardStaleAuthorization(keeping: revision)
                 if searchResult?.authorizationRevision != revision { discardSearchResult() }
+                nativeSearchPresented = false
             }
             .task { await access.restoreSavedAccessIfNeeded() }
             .onChange(of: scenePhase) { _, phase in
@@ -106,7 +108,23 @@ private struct RootView: View {
     }
 
     @available(iOS 26.0, *)
-    private var nativeTabs: some View {
+    @ViewBuilder private var nativeTabs: some View {
+        // Arm the dedicated Search tab while on a root without a saved result.
+        // Home → Search then uses the system's in-place dock morph. A result
+        // uses the same destinations WITHOUT an attached search controller, so
+        // Favorites stays reachable and switching back doesn't reopen editing.
+        if searchResult == nil {
+            nativeTabHost
+                .searchable(text: nativeSearchDraft, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
+                .onSubmit(of: .search) { submitSearch(searchDraft) }
+                .tabViewSearchActivation(.automatic)
+        } else {
+            nativeTabHost
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private var nativeTabHost: some View {
         TabView(selection: nativeSelection) {
             ForEach(QibiRootTab.allCases, id: \.self) { tab in
                 Tab(tab.title, systemImage: tab.symbol, value: NativeSelection.root(tab)) {
@@ -114,8 +132,6 @@ private struct RootView: View {
                 }
                 .accessibilityIdentifier("navigation.tab.\(tab.rawValue)")
             }
-            // Keep the native tab bar and independent glyph. The field belongs
-            // to the landing page so it cannot replace the other tabs in results.
             Tab(value: NativeSelection.search, role: .search) {
                 searchStack(usesNativeDock: true)
             }
@@ -134,6 +150,22 @@ private struct RootView: View {
                 // Reselect the retained tab without focusing the input.
                 showsSearch = true
             }
+        })
+    }
+
+    private var nativeSearchDraft: Binding<String> {
+        Binding(get: { searchDraft }, set: { value in
+            // UIKit can write a final empty value while tearing down the search
+            // controller. Never replace the committed query during that phase.
+            guard showsSearch, searchResult == nil else { return }
+            searchDraft = value
+        })
+    }
+
+    private var nativeSearchPresentation: Binding<Bool> {
+        Binding(get: { nativeSearchPresented }, set: { value in
+            guard showsSearch, searchResult == nil else { return }
+            nativeSearchPresented = value
         })
     }
 
@@ -183,9 +215,11 @@ private struct RootView: View {
             discardSearchResult()
             searchResult = CollectionBrowsingSession(query: query, authorizationRevision: access.revision)
         }
+        nativeSearchPresented = false
     }
 
     private func closeSearchResults() {
+        nativeSearchPresented = false
         if let route = searchResult { searchDraft = route.query }
         discardSearchResult()
     }
@@ -202,7 +236,8 @@ private struct RootView: View {
         if showsSearch {
             // Changing roots is not the search screen's explicit back action.
             showsSearch = false
-                    searchResult?.suspend()
+            nativeSearchPresented = false
+            searchResult?.suspend()
         }
         selectedTab = tab
     }

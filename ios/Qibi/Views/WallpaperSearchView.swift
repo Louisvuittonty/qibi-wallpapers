@@ -61,8 +61,15 @@ struct WallpaperSearchView: View {
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { entryField }
-        .background(QibiTheme.canvas.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !usesNativeDock { fallbackField }
+        }
+        .background {
+            QibiTheme.canvas.ignoresSafeArea()
+            if #available(iOS 26.0, *), usesNativeDock, isActive {
+                NativeSearchFieldIdentifier().frame(width: 0, height: 0).allowsHitTesting(false)
+            }
+        }
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: isActive) { _, active in if !active { fallbackFocused = false } }
         .scrollDismissesKeyboard(.interactively)
@@ -161,31 +168,26 @@ struct WallpaperSearchView: View {
             .accessibilityIdentifier("search.submit")
     }
 
-    private var entryField: some View {
+    private var fallbackField: some View {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
-                if usesNativeDock {
-                    NativeSearchEntry(text: $draft, isActive: isActive, submit: submitQuery)
-                        .frame(height: 44)
-                } else {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                    TextField("搜索", text: $draft)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .focused($fallbackFocused)
-                        .onSubmit { submitQuery(draft) }
-                        .accessibilityIdentifier("search.field")
-                    if !draft.isEmpty {
-                        Button { draft = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(minWidth: 36, minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("清除关键词")
-                        .accessibilityIdentifier("search.clearQuery")
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("搜索", text: $draft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .focused($fallbackFocused)
+                    .onSubmit { submitQuery(draft) }
+                    .accessibilityIdentifier("search.field")
+                if !draft.isEmpty {
+                    Button { draft = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 36, minHeight: 44)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除关键词")
+                    .accessibilityIdentifier("search.clearQuery")
                 }
                 if hasQuery { submitButton }
             }
@@ -193,21 +195,19 @@ struct WallpaperSearchView: View {
             .frame(minHeight: 46)
             .qibiGlass(cornerRadius: 24, interactive: true)
 
-            if !usesNativeDock {
-                Button {
-                    fallbackFocused = false
-                    close()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 46, height: 46)
-                        .qibiGlass(cornerRadius: 24, interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("退出搜索，返回原标签")
-                .accessibilityIdentifier("search.close")
+            Button {
+                fallbackFocused = false
+                close()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 46, height: 46)
+                    .qibiGlass(cornerRadius: 24, interactive: true)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("退出搜索，返回原标签")
+            .accessibilityIdentifier("search.close")
         }
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
@@ -257,58 +257,45 @@ private struct SearchChipFlow: Layout {
     }
 }
 
-/// The landing page has a system text field with a keyboard Search key;
-/// no active UISearchController is shared with the result or other tabs.
-@MainActor
-private struct NativeSearchEntry: UIViewRepresentable {
-    @Binding var text: String
-    let isActive: Bool
-    let submit: (String) -> Void
+/// SwiftUI exposes no identifier for its synthesized field. Bridge only AX,
+/// without replacing the system control, its delegate, focus, or tab behavior.
+@available(iOS 26.0, *)
+private struct NativeSearchFieldIdentifier: UIViewRepresentable {
+    func makeUIView(context: Context) -> Marker { Marker() }
+    func updateUIView(_ uiView: Marker, context: Context) { uiView.refreshIdentifier() }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    final class Marker: UIView {
+        private var retry: Task<Void, Never>?
 
-    func makeUIView(context: Context) -> UISearchTextField {
-        let field = UISearchTextField()
-        field.placeholder = "搜索"
-        field.accessibilityLabel = "搜索"
-        field.accessibilityTraits.insert(.searchField)
-        field.accessibilityIdentifier = "search.field"
-        field.returnKeyType = .search
-        field.autocapitalizationType = .none
-        field.autocorrectionType = .no
-        field.enablesReturnKeyAutomatically = true
-        field.backgroundColor = .clear
-        field.delegate = context.coordinator
-        field.addTarget(context.coordinator, action: #selector(Coordinator.edited(_:)), for: .editingChanged)
-        return field
-    }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            refreshIdentifier()
+        }
 
-    func updateUIView(_ field: UISearchTextField, context: Context) {
-        context.coordinator.entry = self
-        if !isActive && field.isFirstResponder { field.resignFirstResponder() }
-        if field.text != text && field.markedTextRange == nil { field.text = text }
-    }
+        func refreshIdentifier() {
+            retry?.cancel()
+            guard window != nil else { return }
+            // Tab and navigation transitions can install the native field after
+            // this view has moved into its window; retry for just that transition.
+            retry = Task { @MainActor [weak self] in
+                for _ in 0..<6 {
+                    guard let self, !Task.isCancelled, let window = self.window else { return }
+                    if let field = Self.searchField(in: window) {
+                        field.accessibilityIdentifier = "search.field"
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
+        }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISearchTextField, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 180, height: 44)
-    }
-
-    static func dismantleUIView(_ field: UISearchTextField, coordinator: Coordinator) {
-        field.resignFirstResponder()
-    }
-
-    @MainActor final class Coordinator: NSObject, UITextFieldDelegate {
-        var entry: NativeSearchEntry
-        init(_ entry: NativeSearchEntry) { self.entry = entry }
-
-        @objc func edited(_ field: UISearchTextField) { entry.text = field.text ?? "" }
-
-        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-            let query = textField.text ?? ""
-            guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-            textField.resignFirstResponder()
-            entry.submit(query)
-            return false
+        private static func searchField(in view: UIView) -> UISearchTextField? {
+            guard !view.isHidden, view.alpha > 0.01 else { return nil }
+            if let field = view as? UISearchTextField, !field.bounds.isEmpty { return field }
+            for subview in view.subviews.reversed() {
+                if let field = searchField(in: subview) { return field }
+            }
+            return nil
         }
     }
 }
