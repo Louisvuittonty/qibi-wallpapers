@@ -9,7 +9,31 @@ enum PresentationFixture {
     static let holdsOriginal = ProcessInfo.processInfo.arguments.contains("--qibi-test-hold-original")
     static let exercisesFeedContinuity = ProcessInfo.processInfo.arguments.contains("--qibi-test-feed-continuity")
     static let host = "qibi-ui-fixture.invalid"
+    static let authorizedPreview = enabled && ProcessInfo.processInfo.arguments.contains("--qibi-test-authorized-preview")
+    // Sentinel for the offline URLProtocol only; this is not a Wallhaven credential.
+    static let testCredential = "OfflinePreviewFixtureNotARealKey"
     private static let homeStarts = HomeStarts()
+
+    @MainActor private final class FixtureKeyStore: APIKeySecureStore {
+        private var key: String? = testCredential
+        func readKey() -> String? { key }
+        func saveKey(_ key: String) { self.key = key }
+        func deleteKey() { key = nil }
+    }
+
+    @MainActor static func authorizedAccessStore() -> AccessStore {
+        let grant = RememberedAccess(keyFingerprint: APIKeyFingerprint.make(for: testCredential),
+                                     isKeyVerified: true, sensitiveConsent: true)
+        return AccessStore(secureStore: FixtureKeyStore(), preferences: MemoryAccessPreferences(rememberedAccess: grant))
+    }
+
+    static func purity(of index: Int) -> String {
+        switch index {
+        case 8001: return "sketchy"
+        case 8002, 8003: return "nsfw"
+        default: return "sfw"
+        }
+    }
 
     /// Distinct results make an accidental page-one fetch observable in the real UI.
     private final class HomeStarts: @unchecked Sendable {
@@ -40,7 +64,9 @@ enum PresentationFixture {
         return (rows, meta)
     }
 
-    static func wallpaper(_ index: Int) -> Wallpaper {
+    static func wallpaper(_ index: Int) -> Wallpaper { wallpaper(index, purity: purity(of: index)) }
+
+    static func wallpaper(_ index: Int, purity: String) -> Wallpaper {
         let id = String(format: "qa%04d", index)
         let path = URL(string: "https://\(host)/original/\(id).jpg")!
         let thumb = URL(string: "https://\(host)/thumb/\(id).jpg")!
@@ -48,7 +74,7 @@ enum PresentationFixture {
                          resolution: index % 3 == 0 ? "1200x1600" : "1600x1000",
                          dimensionX: index % 3 == 0 ? 1200 : 1600,
                          dimensionY: index % 3 == 0 ? 1600 : 1000,
-                         category: "general", fileSize: 1_200_000, fileType: "image/jpeg")
+                         category: "general", purity: purity, fileSize: 1_200_000, fileType: "image/jpeg")
     }
 
     @MainActor static func image(for url: URL) -> UIImage {
@@ -69,7 +95,13 @@ enum PresentationFixture {
 }
 
 final class PresentationFixtureProtocol: URLProtocol {
+    private let stateLock = NSLock()
+    private var stopped = false
+
     override class func canInit(with request: URLRequest) -> Bool {
+        // In this opt-in mode intercept the entire fixture session. A mismatched
+        // route or header fails locally instead of going out to the network.
+        if PresentationFixture.authorizedPreview { return true }
         guard let url = request.url, url.host == "wallhaven.cc", request.httpMethod == "GET",
               request.value(forHTTPHeaderField: "X-API-Key") == nil else { return false }
         return url.path == "/api/v1/search" || url.path.hasPrefix("/api/v1/w/qa")
@@ -82,13 +114,34 @@ final class PresentationFixtureProtocol: URLProtocol {
         let encoder = JSONEncoder()
         do {
             let data: Data
-            if url.path == "/api/v1/search" {
+            var delay: TimeInterval = 0
+            let header = request.value(forHTTPHeaderField: "X-API-Key")
+            let authorizedFixture = PresentationFixture.authorizedPreview
+            if authorizedFixture {
+                guard url.host == "wallhaven.cc", url.scheme == "https", request.httpMethod == "GET",
+                      header == nil || header == PresentationFixture.testCredential else { throw URLError(.badURL) }
+            }
+            if authorizedFixture && url.path == "/api/v1/settings" {
+                guard header != nil else { throw URLError(.badServerResponse) }
+                data = try JSONSerialization.data(withJSONObject: ["data": [
+                    "thumb_size": "large", "per_page": 24, "purity": ["sfw"], "categories": ["general"],
+                ]])
+            } else if url.path == "/api/v1/search" {
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 let page = Int(items.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
                 let query = items.first(where: { $0.name == "q" })?.value ?? ""
                 let sorting = items.first(where: { $0.name == "sorting" })?.value ?? ""
                 let payload: ([Wallpaper], [String: Any])
-                if PresentationFixture.exercisesFeedContinuity && !query.hasPrefix("like:") {
+                if authorizedFixture && header != nil {
+                    let mask = Array(items.first(where: { $0.name == "purity" })?.value ?? "100")
+                    guard mask.count == 3 else { throw URLError(.badURL) }
+                    let indices = [[0], [8001], [8002, 8003]].enumerated().flatMap { bit, indices in
+                        mask[bit] == "1" && page == 1 ? indices : []
+                    }
+                    let rows = indices.map(PresentationFixture.wallpaper)
+                    payload = (rows, ["current_page": page, "last_page": 1,
+                                      "per_page": max(1, rows.count), "total": rows.count])
+                } else if PresentationFixture.exercisesFeedContinuity && !query.hasPrefix("like:") {
                     payload = PresentationFixture.continuityPage(query: query, sorting: sorting, page: page)
                 } else {
                     let base = query.hasPrefix("like:") ? 100 : 0
@@ -98,22 +151,41 @@ final class PresentationFixtureProtocol: URLProtocol {
                 }
                 let list = try JSONSerialization.jsonObject(with: encoder.encode(payload.0))
                 data = try JSONSerialization.data(withJSONObject: ["data": list, "meta": payload.1])
+            } else if url.path.hasPrefix("/api/v1/w/qa"), let index = Int(url.lastPathComponent.dropFirst(2)) {
+                if authorizedFixture && (8001...8003).contains(index) {
+                    guard header == PresentationFixture.testCredential else { throw URLError(.userAuthenticationRequired) }
+                    delay = 12
+                    let rating = index == 8003 ? "unknown" : PresentationFixture.purity(of: index)
+                    data = try encoder.encode(["data": PresentationFixture.wallpaper(index, purity: rating)])
+                } else {
+                    data = try encoder.encode(["data": PresentationFixture.wallpaper(index)])
+                }
             } else {
-                let index = Int(url.lastPathComponent.dropFirst(2)) ?? 0
-                data = try encoder.encode(["data": PresentationFixture.wallpaper(index)])
+                throw URLError(.badURL)
             }
             guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
                                                  headerFields: ["Content-Type": "application/json"]) else {
                 throw URLError(.badServerResponse)
             }
-            client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client.urlProtocol(self, didLoad: data)
-            client.urlProtocolDidFinishLoading(self)
+            if delay == 0 {
+                deliver(response, data: data)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    self?.deliver(response, data: data)
+                }
+            }
         } catch {
             client.urlProtocol(self, didFailWithError: error)
         }
     }
 
-    override func stopLoading() { }
+    private func deliver(_ response: HTTPURLResponse, data: Data) {
+        guard stateLock.withLock({ !stopped }), let client else { return }
+        client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client.urlProtocol(self, didLoad: data)
+        client.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() { stateLock.withLock { stopped = true } }
 }
 #endif

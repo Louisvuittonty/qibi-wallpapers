@@ -12,7 +12,7 @@ on:
         description: Simulator validation scope (the device candidate is packaged independently)
         type: choice
         default: full
-        options: [full, filters, content, presentation, feed, feed-ui]
+        options: [full, filters, content, presentation, feed, feed-ui, touch-preview]
 
 permissions:
   contents: read
@@ -31,7 +31,8 @@ jobs:
       max-parallel: 3
       matrix: >-
         ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && (
-          inputs.focus == 'feed-ui' && '{"include":[{"label":"test-random-pages","batches":"feed-random","job_minutes":38,"test_minutes":30},{"label":"test-return-home","batches":"feed-return","job_minutes":38,"test_minutes":30}]}'
+          inputs.focus == 'touch-preview' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-touch","batches":"home-touch","job_minutes":38,"test_minutes":30},{"label":"test-preview-authorization","batches":"preview-authorization","job_minutes":38,"test_minutes":30}]}'
+          || inputs.focus == 'feed-ui' && '{"include":[{"label":"test-random-pages","batches":"feed-random","job_minutes":38,"test_minutes":30},{"label":"test-return-home","batches":"feed-return","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'feed' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-random-pages","batches":"feed-random","job_minutes":38,"test_minutes":30},{"label":"test-return-home","batches":"feed-return","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'presentation' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-startup","batches":"home-startup home-controls","job_minutes":44,"test_minutes":36},{"label":"test-pinned-dock","batches":"home-scroll home-dark","job_minutes":44,"test_minutes":36},{"label":"test-slow-preview","batches":"preview-transition","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'content' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-scroll","batches":"home-scroll","job_minutes":38,"test_minutes":30},{"label":"test-home-dark","batches":"home-dark","job_minutes":38,"test_minutes":30},{"label":"test-detail","batches":"detail","job_minutes":40,"test_minutes":32},{"label":"test-discovery","batches":"discovery","job_minutes":40,"test_minutes":32}]}'

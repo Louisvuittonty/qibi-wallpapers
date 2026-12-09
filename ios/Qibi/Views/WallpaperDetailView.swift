@@ -17,7 +17,7 @@ struct WallpaperDetailView: View {
     @State private var verifiedDetail: (wallpaper: Wallpaper, revision: UUID)?
     @State private var blockedRevision: UUID?
     @State private var detailLoading = false
-    @State private var detailError: String?
+    @State private var detailFailure: (message: String, revision: UUID)?
     @State private var detailRetry = 0
     @State private var detailRequest = UUID()
     @State private var saveTask: Task<Void, Never>?
@@ -70,6 +70,15 @@ struct WallpaperDetailView: View {
     private var isSensitive: Bool { !wallpaper.isSFW || !current.isSFW }
     private var locallyBlocked: Bool { blocked.contains(wallpaper.id) }
 
+    private var detailError: String? {
+        guard let detailFailure, detailFailure.revision == access.revision else { return nil }
+        return detailFailure.message
+    }
+    private var awaitingPreviewVerification: Bool {
+        !wallpaper.isSFW && access.snapshot.canView(wallpaper) && detailedWallpaper == nil
+            && blockedRevision != access.revision && detailError == nil
+    }
+
     private var reportURL: URL? { Self.reportPage(for: wallpaper.id) }
 
     // Never use a source URL or a server-provided redirect as the reporting destination.
@@ -107,8 +116,12 @@ struct WallpaperDetailView: View {
                                            description: Text("可在「收藏」左上角的本机说明中恢复。"))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityIdentifier("detail.blocked")
+                } else if awaitingPreviewVerification {
+                    WallpaperPreviewLoading()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea(edges: [.top, .bottom])
                 } else {
-                    lockedPreview.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    unavailablePreview.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if canDisplay && panel != nil {
                     Color.black.opacity(0.001)
@@ -265,16 +278,31 @@ struct WallpaperDetailView: View {
         .accessibilityIdentifier("detail.relatedHandle")
     }
 
-    private var lockedPreview: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label("壁纸预览已隐藏", systemImage: "lock.shield").font(.headline)
+    /// Used for a real failure, expiry, or missing grant, never normal loading.
+    private var unavailablePreview: some View {
+        VStack(spacing: 12) {
+            Text("暂时无法预览壁纸").font(.headline)
             Text(blockedRevision == access.revision ? "当前访问授权与原站的内容分级不符。" :
-                 access.snapshot.canView(wallpaper) ? "原站确认访问授权后才会加载图片。" :
-                 "请先在设置中验证 API Key，并开启敏感内容。")
-                .font(.subheadline)
-            detailStatus
+                 !access.snapshot.canView(wallpaper) ? "请先在设置中验证 API Key，并开启敏感内容。" :
+                 detailError ?? "暂时无法确认原站的壁纸详情。")
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.8))
+            if access.snapshot.canView(wallpaper) {
+                Button("重试获取详情", action: retryDetail)
+                    .buttonStyle(.bordered)
+                    .disabled(detailLoading)
+                    .accessibilityIdentifier("detail.retryVerification")
+            }
         }
+        .multilineTextAlignment(.center)
         .padding(24)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("detail.previewUnavailable")
+    }
+
+    private func retryDetail() {
+        detailFailure = nil
+        detailRetry += 1
     }
 
     private func leave() {
@@ -630,7 +658,7 @@ struct WallpaperDetailView: View {
                 Label(detailError, systemImage: "info.circle")
                     .font(.footnote)
                     .fixedSize(horizontal: false, vertical: true)
-                Button { detailRetry += 1 } label: {
+                Button(action: retryDetail) {
                     Label("重试获取详情", systemImage: "arrow.clockwise")
                         .font(.footnote.weight(.semibold))
                         .padding(.vertical, 4)
@@ -738,7 +766,7 @@ struct WallpaperDetailView: View {
         let token = UUID()
         detailRequest = token
         detailLoading = true
-        detailError = nil
+        detailFailure = nil
         defer { if detailRequest == token { detailLoading = false } }
         do {
             let detail = try await WallhavenAPI.shared.detail(id: wallpaper.id, access: requestAccess)
@@ -755,8 +783,9 @@ struct WallpaperDetailView: View {
                 access.reportAuthorizationFailure(apiError, for: revision)
             }
             let reason = apiError?.errorDescription ?? "暂时无法补充完整详情，请稍后重试。"
-            detailError = wallpaper.isSFW && apiError != .unsafeContent
+            let message = wallpaper.isSFW && apiError != .unsafeContent
                 ? reason + " 当前仍展示已有信息。" : reason
+            detailFailure = (message, revision)
         }
     }
 }

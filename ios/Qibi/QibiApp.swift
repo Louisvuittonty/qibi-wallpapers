@@ -26,8 +26,15 @@ enum QibiRootTab: Int, CaseIterable {
 @main
 struct QibiApp: App {
     @StateObject private var favorites = FavoritesStore()
-    @StateObject private var access = AccessStore()
+    @StateObject private var access = QibiApp.makeAccessStore()
     @AppStorage("appearance") private var appearance = 0
+
+    @MainActor private static func makeAccessStore() -> AccessStore {
+        #if DEBUG && targetEnvironment(simulator)
+        if PresentationFixture.authorizedPreview { return PresentationFixture.authorizedAccessStore() }
+        #endif
+        return AccessStore()
+    }
 
     var body: some Scene {
         WindowGroup {

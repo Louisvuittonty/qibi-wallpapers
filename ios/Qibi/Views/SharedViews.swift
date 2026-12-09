@@ -126,6 +126,7 @@ extension EnvironmentValues {
 struct WallpaperGrid: View {
     let wallpapers: [Wallpaper]
     var showsFavoriteBadge = true
+    var openWallpaper: ((Wallpaper) -> Void)? = nil
     @EnvironmentObject private var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
     @State private var containerWidth: CGFloat = 0
@@ -176,16 +177,31 @@ struct WallpaperGrid: View {
         }
     }
 
+    @ViewBuilder private func wallpaperActivation<Label: View>(_ wallpaper: Wallpaper, label: Label) -> some View {
+        if let openWallpaper {
+            // The Home pager and vertical scroll can both observe a drag without
+            // activating this card. Once travel exceeds tap slop, returning to
+            // the starting point or hitting a sort boundary still can't be a tap.
+            let touch = DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                .exclusively(before: TapGesture())
+                .onEnded { result in
+                    if case .second = result { openWallpaper(wallpaper) }
+                }
+            label
+                .simultaneousGesture(touch)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { openWallpaper(wallpaper) }
+        } else {
+            NavigationLink { WallpaperDetailView(wallpaper: wallpaper) } label: { label }
+                .buttonStyle(.plain)
+        }
+    }
+
     private func wallpaperLink(_ wallpaper: Wallpaper,
                                placement: MasonryLayout.Placement) -> some View {
-        NavigationLink {
-            WallpaperDetailView(wallpaper: wallpaper)
-        } label: {
-            WallpaperCard(wallpaper: wallpaper, isFavorite: favorites.contains(wallpaper),
-                          showsFavoriteBadge: showsFavoriteBadge)
-                .frame(width: CGFloat(placement.width), height: CGFloat(placement.height))
-        }
-        .buttonStyle(.plain)
+        return wallpaperActivation(wallpaper, label: WallpaperCard(wallpaper: wallpaper,
+                                    isFavorite: favorites.contains(wallpaper), showsFavoriteBadge: showsFavoriteBadge)
+            .frame(width: CGFloat(placement.width), height: CGFloat(placement.height)))
         .accessibilityIdentifier("wallpaper.\(wallpaper.id)")
         .contextMenu {
             Button {

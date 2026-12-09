@@ -18,6 +18,7 @@ struct HomeView: View {
     @State private var imageRetryEpoch = 0
     @State private var showsFilters = false
     @State private var showsAccessSettings = false
+    @State private var selectedWallpaper: Wallpaper?
     private let sortOptions = FeedKind.allCases
 
     init(feed: FeedStore) { self.feed = feed }
@@ -60,7 +61,8 @@ struct HomeView: View {
                     notices
                         .padding(.horizontal, 14)
                     WallpaperFeedResults(feed: feed, wallpapers: visible,
-                                         reload: refresh, paginate: paginate)
+                                         reload: refresh, paginate: paginate,
+                                         openWallpaper: openWallpaper)
                         .padding(.top, 3)
                         .padding(.bottom, 112)
                         .offset(x: reduceMotion ? 0 : horizontalSlide)
@@ -81,6 +83,9 @@ struct HomeView: View {
         }
         .navigationTitle("首页")
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $selectedWallpaper) { wallpaper in
+            WallpaperDetailView(wallpaper: wallpaper)
+        }
         .sheet(isPresented: $showsFilters) {
             FiltersView(filters: preferredFilters, entry: .home, apply: rememberFilters)
         }
@@ -153,6 +158,14 @@ struct HomeView: View {
             return
         }
         purityRaw = preferredFilters.purity.toggling(value).rawValue
+    }
+
+    private func openWallpaper(_ wallpaper: Wallpaper) {
+        let selection = request
+        guard selectedWallpaper == nil, feed.matches(selection),
+              selection.filters.purity.includes(wallpaper.purity), access.snapshot.canView(wallpaper),
+              !BlockedWallpaperStore.shared.contains(wallpaper.id) else { return }
+        selectedWallpaper = wallpaper
     }
 
     private func chooseSort(_ value: FeedKind) {
@@ -243,6 +256,7 @@ struct WallpaperFeedResults: View {
     let wallpapers: [Wallpaper]
     let reload: () async -> Void
     let paginate: () async -> Void
+    var openWallpaper: ((Wallpaper) -> Void)? = nil
 
     var body: some View {
         // Both Home and WallpaperCollectionView pass their access-filtered results here.
@@ -281,7 +295,7 @@ struct WallpaperFeedResults: View {
                     }
                 }
             } else {
-                WallpaperGrid(wallpapers: visible)
+                WallpaperGrid(wallpapers: visible, openWallpaper: openWallpaper)
                 if let message = feed.errorMessage {
                     InlineNotice(message: message).padding(.horizontal, 10)
                 }

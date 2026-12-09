@@ -29,7 +29,8 @@ actor ImagePipeline {
         if let image = cache.image(for: key) { return image }
         #if DEBUG && targetEnvironment(simulator)
         if PresentationFixture.enabled, url.host == PresentationFixture.host {
-            if PresentationFixture.holdsOriginal, url.path.hasPrefix("/original/") {
+            if url.path.hasPrefix("/original/"),
+               PresentationFixture.holdsOriginal || (PresentationFixture.authorizedPreview && url.lastPathComponent == "qa0000.jpg") {
                 // Long enough to swipe, inspect and return while it is still loading.
                 try await Task.sleep(for: .seconds(300))
             }

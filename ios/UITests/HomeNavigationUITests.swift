@@ -388,6 +388,98 @@ final class HomeNavigationUITests: XCTestCase {
         try ready(target, reason)
     }
 
+    func testHomeSortDragsStartingOnCardsNeverOpenDetail() throws {
+        let app = launch(preferences: ["-discover.sort": "latest", "-home.showsPurity": "NO", "-appearance": "1"],
+                         extraArguments: ["--qibi-test-presentation"])
+        let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        let leading = feed.buttons["wallpaper.qa0000"].firstMatch
+        let trailing = feed.buttons["wallpaper.qa0001"].firstMatch
+        let back = app.buttons["detail.back"].firstMatch
+        try ready(leading, "start on the visible left image, not the gutter")
+        try ready(trailing, "start on the visible right image, not the gutter")
+        try selected(sort("latest", in: app), "initial Latest")
+
+        func drag(on card: XCUIElement, fractionX: CGFloat = 0.5, fractionY: CGFloat = 0.5,
+                  dx: CGFloat, dy: CGFloat, velocity: XCUIGestureVelocity = .fast) {
+            let start = card.coordinate(withNormalizedOffset: CGVector(dx: fractionX, dy: fractionY))
+            start.press(forDuration: 0.015, thenDragTo: start.withOffset(CGVector(dx: dx, dy: dy)),
+                        withVelocity: velocity, thenHoldForDuration: 0.03)
+        }
+        drag(on: trailing, dx: -164, dy: 3)
+        try selected(sort("popular", in: app), "drag left on a card switches to Hot")
+        XCTAssertFalse(back.exists, "A left drag must not open detail")
+        try ready(leading, "newly selected feed still has hittable cards")
+        attach("home-touch-after-left", in: app)
+
+        drag(on: leading, dx: 164, dy: -3)
+        try selected(sort("latest", in: app), "drag right on a card switches back to Latest")
+        XCTAssertFalse(back.exists, "A right drag must not open detail")
+        try ready(trailing, "second switch still remains in Home")
+        attach("home-touch-after-right", in: app)
+
+        // Cross the tap tolerance without reaching the sort change threshold.
+        drag(on: trailing, dx: -18, dy: 1, velocity: .slow)
+        XCTAssertFalse(back.exists, "An incomplete swipe also must not activate a card")
+        try selected(sort("latest", in: app), "short movement does not select a sort")
+
+        let verticalStart = leading.frame.minY
+        drag(on: leading, fractionY: 0.86, dx: 13, dy: -122)
+        try expect("a predominantly vertical drag still scrolls wallpapers") {
+            leading.exists && leading.frame.minY < verticalStart - 25
+        }
+        XCTAssertFalse(back.exists, "A vertical drag must not open detail")
+        try selected(sort("latest", in: app), "vertical movement leaves the sort alone")
+
+        // A normal press and release on a currently hittable card is still a tap.
+        let card = feed.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "wallpaper.")).allElementsBoundByIndex
+            .first { $0.isHittable && $0.frame.midY > app.frame.height * 0.24 && $0.frame.midY < app.frame.height * 0.78 }
+        let tapped = try XCTUnwrap(card, "Need a visible card to prove immediate tap remains enabled")
+        try tap(tapped, "plain tap on a wallpaper after scrolling")
+        try ready(back, "plain tap opens one detail")
+        attach("home-touch-detail-from-tap", in: app)
+    }
+
+    func testAuthorizedSensitiveDetailsUseTheStandardPreviewLoading() throws {
+        let app = launch(preferences: ["-discover.sort": "latest", "-discover.purity": "all", "-home.showsPurity": "NO"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-authorized-preview"])
+        let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        let loader = id("detail.previewLoading", in: app)
+        let gallery = app.scrollViews["detail.galleryScroll"].firstMatch
+        let save = app.buttons["detail.save"].firstMatch
+        let unavailable = app.staticTexts["暂时无法预览壁纸"].firstMatch
+        let back = app.buttons["detail.back"].firstMatch
+        let zoom = app.buttons["detail.zoom"].firstMatch
+        try tap(feed.buttons["wallpaper.qa0000"].firstMatch, "open safe fixture for the standard loader")
+        try visible(loader, "safe preview loading")
+        let safeFrame = loader.frame
+        XCTAssertEqual(loader.label, "正在加载高清预览…")
+        attach("preview-auth-sfw-reference", in: app)
+        try tap(back, "return from the safe preview")
+        for (cardID, tier) in [("qa8001", "sketchy"), ("qa8002", "nsfw"), ("qa8003", "denied")] {
+            try tap(feed.buttons["wallpaper.\(cardID)"].firstMatch, "open labeled offline \(tier) fixture")
+            try visible(loader, "ordinary loader during original-site detail verification", timeout: 10)
+            XCTAssertEqual(loader.label, "正在加载高清预览…")
+            XCTAssertEqual(loader.frame.width, safeFrame.width, accuracy: 2)
+            XCTAssertEqual(loader.frame.height, safeFrame.height, accuracy: 2)
+            XCTAssertFalse(gallery.exists, "No image or related preview may start before verification")
+            XCTAssertFalse(save.exists, "No save action before verification")
+            XCTAssertFalse(app.staticTexts["壁纸预览已隐藏"].firstMatch.exists)
+            if tier == "denied" {
+                try visible(unavailable, "response with unsupported purity stays unavailable", timeout: 30)
+                XCTAssertFalse(loader.exists)
+                XCTAssertFalse(gallery.exists)
+                XCTAssertFalse(save.exists)
+                try ready(app.buttons["detail.retryVerification"].firstMatch, "real failure offers retry")
+                attach("preview-auth-denied", in: app)
+            } else {
+                attach("preview-auth-\(tier)-pending", in: app)
+                try visible(zoom, "the verified preview eventually displays the synthetic image", timeout: 30)
+                XCTAssertFalse(loader.exists)
+            }
+            try tap(back, "return from \(tier) preview")
+        }
+    }
+
     func testSlowPreviewCanScrollToRelatedWithoutLoadingBarAndKeepsActionsAligned() throws {
         let app = launch(extraArguments: ["--qibi-test-presentation", "--qibi-test-hold-original"])
         let feed = app.scrollViews["home.wallpaperScroll"].firstMatch

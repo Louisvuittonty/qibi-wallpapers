@@ -1,6 +1,29 @@
 import SwiftUI
 import UIKit
 
+/// Shared by image decoding and the authorized detail preflight. A network
+/// check is part of loading a preview, not a separate lock screen.
+struct WallpaperPreviewLoading: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            ProgressView().tint(.white)
+            Text("正在加载高清预览…")
+                .font(.callout)
+                .multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.white.opacity(0.8))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 280)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在加载高清预览…")
+        .accessibilityIdentifier("detail.previewLoading")
+        .allowsHitTesting(false)
+        .transition(.identity)
+    }
+}
+
 /// A bounded preview, not a full-resolution decode. Saving always uses the original file.
 @MainActor
 struct ZoomableImageView: View {
@@ -44,22 +67,7 @@ struct ZoomableImageView: View {
                                         givesVerticalSwipesToShelf: givesVerticalSwipesToShelf)
                         .blur(radius: imageBlurRadius, opaque: false)
                 } else if showsStatus && isLoading {
-                    VStack(spacing: 12) {
-                        ProgressView().tint(.white)
-                        Text("正在加载高清预览…")
-                            .font(.callout)
-                            .multilineTextAlignment(.center)
-                    }
-                    .foregroundStyle(.white.opacity(0.8))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: 280)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("正在加载高清预览…")
-                    .accessibilityIdentifier("detail.previewLoading")
-                    .allowsHitTesting(false)
-                    .transition(.identity)
+                    WallpaperPreviewLoading()
                 } else if showsStatus {
                     VStack(spacing: 14) {
                         Image(systemName: "photo.badge.exclamationmark").font(.largeTitle)

@@ -16,6 +16,12 @@ import hashlib
 import struct
 
 EVIDENCE = {
+    'home-touch': {'testHomeSortDragsStartingOnCardsNeverOpenDetail': (
+        'home-touch-after-left', 'home-touch-after-right', 'home-touch-detail-from-tap',
+    )},
+    'preview-authorization': {'testAuthorizedSensitiveDetailsUseTheStandardPreviewLoading': (
+        'preview-auth-sfw-reference', 'preview-auth-sketchy-pending', 'preview-auth-nsfw-pending', 'preview-auth-denied',
+    )},
     'feed-random': {'testPublicRandomKeepsScrollingAcrossSeedDrift': (
         'random-seed-drift-first', 'random-seed-drift-second', 'random-seed-drift-third',
     )},
@@ -126,7 +132,7 @@ def export_evidence(out, groups):
         for source, target in copies:
             shutil.copy2(source, target)  # Byte-for-byte copies; no crop, recolor or reconstruction.
         source = ('real XCTest simulator attachments; offline synthetic SFW fixture'
-                  if group in ('feed-random', 'feed-return')
+                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization')
                   else 'real XCTest attachments; public SFW; no API key or sensitive image')
         index = {'group': group, 'commit': os.environ.get('GITHUB_SHA'), 'runID': os.environ.get('GITHUB_RUN_ID'),
                  'source': source,
