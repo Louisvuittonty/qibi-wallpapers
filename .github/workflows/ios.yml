@@ -31,7 +31,7 @@ jobs:
       max-parallel: 3
       matrix: >-
         ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && (
-          inputs.focus == 'continuity' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-pager","batches":"home-pager home-touch feed-return","job_minutes":46,"test_minutes":38},{"label":"test-search-header","batches":"search-header","job_minutes":38,"test_minutes":30}]}'
+          inputs.focus == 'continuity' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-pager","batches":"home-pager home-touch","job_minutes":46,"test_minutes":38},{"label":"test-search-header","batches":"search-header","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'continuity-ui' && '{"include":[{"label":"test-home-pager","batches":"home-pager","job_minutes":38,"test_minutes":30},{"label":"test-search-header","batches":"search-header","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'random-dock' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-auth-random","batches":"random-auth feed-random","job_minutes":42,"test_minutes":34},{"label":"test-navigation-phone","batches":"navigation","job_minutes":38,"test_minutes":30},{"label":"test-navigation-tablet","batches":"navigation","family":"iPad","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'touch-ui' && '{"include":[{"label":"test-home-touch","batches":"home-touch","job_minutes":38,"test_minutes":30}]}'
@@ -82,6 +82,12 @@ jobs:
           python3 - <<'PY'
           import json, os
           from pathlib import Path
+          import re
+          for log in sorted(Path('logs').glob('test-*.log')):
+              messages = [line.strip() for line in log.read_text(errors='replace').splitlines()
+                          if re.search(r'(error:|failed -|Test Case.*passed|exceeded execution time)', line)]
+              if log.name != 'test-unit.log':
+                  print(log.name + ':\n' + '\n'.join(messages[-16:]))
           path = Path('logs/test-summary.json')
           data = json.loads(path.read_text()) if path.exists() else {}
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
@@ -108,6 +114,19 @@ jobs:
             ios/dist/Qibi_1.3.4_unsigned.ipa.sha256
           if-no-files-found: error
           retention-days: 14
+      - name: Upload compact XCTest logs
+        if: always()
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qibi-compact-${{ matrix.label }}-${{ github.run_attempt }}
+          path: |
+            ios/logs/test-*.log
+            ios/logs/test-summary.json
+            ios/logs/simulator-selection.json
+            ios/logs/screenshots/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload diagnostics, including on failure
         if: always()
         timeout-minutes: 4

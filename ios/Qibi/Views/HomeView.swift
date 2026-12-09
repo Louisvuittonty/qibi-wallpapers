@@ -207,7 +207,7 @@ private struct HomeFeedViewport<Notice: View>: View {
             }
         }
         .scrollClipDisabled()
-        .accessibilityIdentifier("home.wallpaperScroll")
+        .accessibilityIdentifier(isActive ? "home.wallpaperScroll" : "home.inactive.\(page.key.kind.rawValue)")
         .refreshable {
             imageRetryEpoch &+= 1
             await refresh()

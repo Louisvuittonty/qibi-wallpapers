@@ -1,19 +1,22 @@
 import SwiftUI
 import UIKit
 
-/// Let the system scroll view move the already-laid-out pages. Neither a
-/// finger-move callback nor a sort change rebuilds the outgoing masonry grid.
+/// A fixed viewport over a strip of independently scrolling feeds. Only the
+/// strip's translation changes during a touch; there is no horizontal scroll
+/// view competing with the inner scroll views or relocating their hit regions.
 @MainActor
 struct HomePagingSurface<Content: View>: View {
     @Binding private var selection: FeedKind
-    @State private var position: FeedKind?
-    @State private var moving = false
+    @State private var position: CGFloat
+    @State private var dragOrigin: Int?
+    @GestureState private var legacyDragging = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let draw: (FeedKind, CGSize) -> Content
+    private let sorts = FeedKind.allCases
 
     init(selection: Binding<FeedKind>, @ViewBuilder draw: @escaping (FeedKind, CGSize) -> Content) {
         _selection = selection
-        _position = State(initialValue: selection.wrappedValue)
+        _position = State(initialValue: CGFloat(FeedKind.allCases.firstIndex(of: selection.wrappedValue) ?? 0))
         self.draw = draw
     }
 
@@ -21,49 +24,92 @@ struct HomePagingSurface<Content: View>: View {
         GeometryReader { viewport in
             let size = viewport.size
             if size.width > 0, size.height > 0 {
-                trackingPhase(
-                    ScrollView(.horizontal) {
+                gestures(
+                    Color.clear.overlay(alignment: .topLeading) {
                         HStack(spacing: 0) {
-                            ForEach(FeedKind.allCases, id: \.self) { kind in
-                                draw(kind, size)
+                            ForEach(sorts, id: \.self) { sort in
+                                draw(sort, size)
                                     .frame(width: size.width, height: size.height)
-                                    .accessibilityHidden(kind != selection)
-                                    .allowsHitTesting(kind == selection)
-                                    .id(kind)
+                                    .accessibilityHidden(sort != selection)
+                                    .allowsHitTesting(sort == selection)
                             }
                         }
-                        .scrollTargetLayout()
+                        .frame(width: size.width * CGFloat(sorts.count), height: size.height)
+                        .offset(x: -position * size.width)
                     }
-                    .scrollIndicators(.hidden)
-                    .scrollClipDisabled()
-                    .scrollTargetBehavior(.paging)
-                    .scrollPosition(id: $position, anchor: .center)
-                    .onChange(of: position) { _, value in
-                        if !moving { settle(at: value) }
-                    }
-                    .onChange(of: selection) { _, value in
-                        guard position != value else { return }
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { position = value }
-                    }
+                    .contentShape(Rectangle()),
+                    width: size.width
                 )
             }
         }
-    }
-
-    @ViewBuilder private func trackingPhase<V: View>(_ content: V) -> some View {
-        if #available(iOS 18.0, *) {
-            content.onScrollPhaseChange { _, phase in
-                let isMoving = phase != .idle
-                if moving != isMoving { moving = isMoving }
-                if !isMoving { settle(at: position) }
-            }
-        } else {
-            content
+        .onChange(of: selection) { _, kind in
+            let index = sorts.firstIndex(of: kind) ?? 0
+            guard position != CGFloat(index) || dragOrigin != nil else { return }
+            dragOrigin = nil
+            animate(to: index)
         }
     }
 
-    private func settle(at value: FeedKind?) {
-        if let value, value != selection { selection = value }
+    @ViewBuilder private func gestures<V: View>(_ content: V, width: CGFloat) -> some View {
+        if #available(iOS 18.0, *) {
+            content.gesture(HomeGridPan(slide: { update($0, width: width) },
+                                        finish: { finish($0, prediction: $1, width: width) },
+                                        cancel: snapBack))
+        } else {
+            content.simultaneousGesture(DragGesture(minimumDistance: 18, coordinateSpace: .global)
+                .updating($legacyDragging) { _, active, _ in active = true }
+                .onChanged { value in
+                    let d = value.translation
+                    if dragOrigin != nil || abs(d.width) > abs(d.height) * 1.65 {
+                        update(d.width, width: width)
+                    }
+                }
+                .onEnded { value in
+                    guard dragOrigin != nil else { return }
+                    finish(value.translation.width, prediction: value.predictedEndTranslation.width, width: width)
+                })
+                .onChange(of: legacyDragging) { _, active in
+                    // A system gesture can cancel without delivering onEnded.
+                    if !active { DispatchQueue.main.async { if !legacyDragging { snapBack() } } }
+                }
+        }
+    }
+
+    private func update(_ travel: CGFloat, width: CGFloat) {
+        guard width > 0 else { return }
+        let index = dragOrigin ?? sorts.firstIndex(of: selection) ?? 0
+        dragOrigin = index
+        guard !reduceMotion else { return }
+        let lower = max(0, index - 1), upper = min(sorts.count - 1, index + 1)
+        let target = CGFloat(index) - travel / width
+        let clamped = min(CGFloat(upper), max(CGFloat(lower), target))
+        // A small elastic response at either end, without exposing another page.
+        position = clamped + (target - clamped) * 0.12
+    }
+
+    private func finish(_ travel: CGFloat, prediction: CGFloat, width: CGFloat) {
+        guard let index = dragOrigin else { return }
+        dragOrigin = nil
+        var target = index
+        if abs(travel) >= max(36, width * 0.22) ||
+            (abs(travel) >= 24 && travel * prediction > 0 && abs(prediction) >= width * 0.34) {
+            target = min(sorts.count - 1, max(0, index + (travel < 0 ? 1 : -1)))
+        }
+        // Update selection and the target transform in one animation transaction.
+        animate(to: target)
+    }
+
+    private func snapBack() {
+        guard dragOrigin != nil else { return }
+        dragOrigin = nil
+        animate(to: sorts.firstIndex(of: selection) ?? 0)
+    }
+
+    private func animate(to index: Int) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.31, dampingFraction: 0.9)) {
+            position = CGFloat(index)
+            selection = sorts[index]
+        }
     }
 }
 
