@@ -8,6 +8,7 @@ struct HomeView: View {
     @EnvironmentObject private var access: AccessStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var horizontalSlide: CGFloat = 0
+    @State private var nativeHorizontalSlide: CGFloat = 0
     @AppStorage("discover.sort") private var kind: FeedKind = .latest
     @AppStorage("discover.category") private var categoryRaw = WallpaperCategory.all.rawValue
     @AppStorage("discover.minimum") private var minimumRaw = MinimumResolution.any.rawValue
@@ -60,13 +61,13 @@ struct HomeView: View {
                     Color.clear.frame(height: 0).id("home.top").accessibilityHidden(true)
                     notices
                         .padding(.horizontal, 14)
-                    WallpaperFeedResults(feed: feed, wallpapers: visible,
-                                         reload: refresh, paginate: paginate,
-                                         openWallpaper: openWallpaper)
-                        .padding(.top, 3)
-                        .padding(.bottom, 112)
-                        .offset(x: reduceMotion ? 0 : horizontalSlide)
-                        .simultaneousGesture(feedPagingGesture)
+                    pagingSurface(
+                        WallpaperFeedResults(feed: feed, wallpapers: visible,
+                                             reload: refresh, paginate: paginate,
+                                             openWallpaper: openWallpaper)
+                            .padding(.top, 3)
+                            .padding(.bottom, 112)
+                    )
                 }
                 .frame(maxWidth: 1400)
                 .frame(maxWidth: .infinity)
@@ -173,23 +174,42 @@ struct HomeView: View {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { kind = value }
     }
 
-    /// A horizontal swipe on the grid changes pages; vertical drags continue to
-    /// belong to its enclosing scroll view. A gesture never fetches more than
-    /// one new sort, and only commits after the user releases it.
+    @ViewBuilder private func pagingSurface<Content: View>(_ content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            // Measure in window space: the grid can move while the finger is down.
+            content.offset(x: reduceMotion ? 0 : nativeHorizontalSlide)
+                .gesture(HomeGridPan(slide: { nativeHorizontalSlide = slideOffset(for: $0) },
+                                     finish: { travel, prediction in
+                                         nativeHorizontalSlide = 0
+                                         completePage(travel, prediction: prediction)
+                                     }, cancel: { nativeHorizontalSlide = 0 }))
+        } else {
+            content.offset(x: reduceMotion ? 0 : horizontalSlide)
+                .simultaneousGesture(feedPagingGesture)
+        }
+    }
+
+    private func slideOffset(for travel: CGFloat) -> CGFloat {
+        // A small elastic response at either end never changes the sort.
+        guard !reduceMotion else { return 0 }
+        return travel * (neighboringSort(for: travel) == nil ? 0.12 : 0.82)
+    }
+
+    private func completePage(_ travel: CGFloat, prediction: CGFloat) {
+        guard abs(travel) > 20, abs(travel) >= 54 || (travel * prediction > 0 && abs(prediction) >= 110),
+              let next = neighboringSort(for: travel) else { return }
+        chooseSort(next)
+    }
+
+    /// iOS 17 compatibility: card taps do not carry separate drag recognizers.
     private var feedPagingGesture: some Gesture {
         DragGesture(minimumDistance: 22, coordinateSpace: .global)
             .updating($horizontalSlide) { value, slide, _ in
-                guard self.isHorizontal(value.translation), !self.reduceMotion else { return }
-                let travel = value.translation.width
-                let factor: CGFloat = self.neighboringSort(for: travel) == nil ? 0.12 : 0.82
-                slide = travel * factor
+                slide = self.isHorizontal(value.translation) ? self.slideOffset(for: value.translation.width) : 0
             }
             .onEnded { value in
-                let movement = value.translation
-                guard isHorizontal(movement),
-                      abs(movement.width) >= 54 || abs(value.predictedEndTranslation.width) >= 110,
-                      let next = neighboringSort(for: movement.width) else { return }
-                chooseSort(next)
+                guard isHorizontal(value.translation) else { return }
+                completePage(value.translation.width, prediction: value.predictedEndTranslation.width)
             }
     }
 

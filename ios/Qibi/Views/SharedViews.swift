@@ -179,18 +179,16 @@ struct WallpaperGrid: View {
 
     @ViewBuilder private func wallpaperActivation<Label: View>(_ wallpaper: Wallpaper, label: Label) -> some View {
         if let openWallpaper {
-            // The Home pager and vertical scroll can both observe a drag without
-            // activating this card. Once travel exceeds tap slop, returning to
-            // the starting point or hitting a sort boundary still can't be a tap.
-            let touch = DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                .exclusively(before: TapGesture())
-                .onEnded { result in
-                    if case .second = result { openWallpaper(wallpaper) }
-                }
-            label
-                .simultaneousGesture(touch)
+            let card = label
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { openWallpaper(wallpaper) }
+            if #available(iOS 18.0, *) {
+                card.gesture(HomeCardTap { openWallpaper(wallpaper) })
+            } else {
+                // On iOS 17 use a tap recognizer, never a NavigationLink competing
+                // with the outer pager. A separate card drag would steal scrolling.
+                card.onTapGesture { openWallpaper(wallpaper) }
+            }
         } else {
             NavigationLink { WallpaperDetailView(wallpaper: wallpaper) } label: { label }
                 .buttonStyle(.plain)
