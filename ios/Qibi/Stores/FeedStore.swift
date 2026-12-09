@@ -35,10 +35,6 @@ final class FeedStore: ObservableObject {
             self.access = access
             self.authorizationRevision = authorizationRevision
         }
-
-        var acceptsPublicRandomSeedDrift: Bool {
-            kind == .random && !access.hasAPIKey && filters.purity == .sfw
-        }
     }
 
     private struct Configuration {
@@ -165,13 +161,12 @@ final class FeedStore: ObservableObject {
                 request.filters.purity.includes($0.purity) && request.access.canView($0)
             }) else { throw WallhavenAPIError.unsafeContent }
             if request.kind == .random, let receivedSeed = response.meta.seed {
-                guard Wallpaper.isValidID(receivedSeed),
-                      shouldReplace || receivedSeed == config.seed || request.acceptsPublicRandomSeedDrift else {
+                guard receivedSeed.utf8.count == 6, Wallpaper.isValidID(receivedSeed) else {
                     throw WallhavenAPIError.invalidResponse
                 }
-                // Public SFW responses can advertise a new seed on each page, even
-                // with identical parameters. Keep the first seed and append valid rows.
-                // Authenticated pages still require the established seed to match.
+                // The response seed describes random order, not access. The server can
+                // return a different valid seed even for the same requested page/seed.
+                // Pin the first accepted seed for all tiers and append only validated rows.
                 if shouldReplace { configuration?.seed = receivedSeed }
             }
             var combined = shouldReplace ? [] : wallpapers

@@ -42,9 +42,6 @@ EVIDENCE = {
         'home-before-scroll-glass-rails-dark', 'home-scrolled-glass-rails-dark',
         'home-scroll-dark-geometry', 'home-dark-sort-after-tab-return',
     )},
-    'discovery': {'testDiscoveryRowsAndThemeCollectionLoadBeyondFirstPage': (
-        'discover-space-first-page', 'discover-space-row-second-page', 'discover-space-collection-second-page',
-    )},
     'filters': {'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue': (
         'home-filters-minimal', 'home-filters-direction',
     )},
@@ -63,9 +60,13 @@ EVIDENCE = {
     'detail': {'testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed': (
         'detail-immersive-wallpaper', 'detail-related-wallpapers', 'detail-related-second-page', 'detail-information-panel', 'detail-report-block-menu',
     )},
-    'navigation': {'testNativeTabLensAndDiscoveryCollection': (
-        'navigation-drag-before', 'navigation-drag-after', 'discover-space-collection', 'favorites-root',
+    'navigation': {'testNavigationKeepsThreeDestinationsAndSeparateSearch': (
+        'navigation-three-tabs', 'navigation-favorites', 'navigation-search-results',
     )},
+    'random-auth': {
+        'testAuthorizedSketchyRandomKeepsScrolling': ('random-sketchy-third-page',),
+        'testAuthorizedAdultRandomKeepsScrolling': ('random-adult-third-page',),
+    },
 }
 EVIDENCE['authorization'] = EVIDENCE['purity-ui']
 
@@ -100,7 +101,7 @@ def export_evidence(out, groups):
                         raise SystemExit(f'{group}/{method}: invalid PNG for {label}')
                     dimensions = struct.unpack('>II', raw[16:24])
                     if min(dimensions) < 300:
-                        raise SystemExit(f'{group}/{method}: expected a genuine full-screen iPhone PNG')
+                        raise SystemExit(f'{group}/{method}: expected a genuine full-screen Simulator PNG')
                 else:
                     geometry = json.loads(raw)
                     if group == 'feed-return':
@@ -132,7 +133,7 @@ def export_evidence(out, groups):
         for source, target in copies:
             shutil.copy2(source, target)  # Byte-for-byte copies; no crop, recolor or reconstruction.
         source = ('real XCTest simulator attachments; offline synthetic SFW fixture'
-                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization')
+                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation')
                   else 'real XCTest attachments; public SFW; no API key or sensitive image')
         index = {'group': group, 'commit': os.environ.get('GITHUB_SHA'), 'runID': os.environ.get('GITHUB_RUN_ID'),
                  'source': source,
@@ -166,8 +167,7 @@ def capture_static(out):
         ('settings-light', 'light', 'settings'), ('settings-dark', 'dark', 'settings'),
         ('home-light', 'light', 'home'), ('home-dark', 'dark', 'home'),
         ('home-toplist-dark', 'dark', 'toplist'), ('home-favorites-dark', 'dark', 'favorites'),
-        ('home-views-dark', 'dark', 'views'), ('discover-dark', 'dark', 'discover'),
-        ('discover-light', 'light', 'discover'), ('home-filters-dark', 'dark', 'filters'),
+        ('home-views-dark', 'dark', 'views'), ('home-filters-dark', 'dark', 'filters'),
         ('home-filters-light', 'light', 'filters'), ('search-dark', 'dark', 'search'),
         ('home-purity-collapsed-dark', 'dark', 'purity-collapsed'),
     ]:
@@ -176,9 +176,9 @@ def capture_static(out):
             '-AppleLanguages', '(zh-Hans)', '-AppleLocale', 'zh_Hans_CN', '-discover.purity', 'sfw',
             f'--qibi-preview-{scene}')
         # Static visual aids only; XCTest gates on AX and live public SFW content, not sleeps.
-        time.sleep(16 if name.startswith('discover') else 12 if name.startswith('home') else 5)
+        time.sleep(12 if name.startswith('home') else 5)
         sim('io', udid, 'screenshot', out / f'{name}.png')
-    print('Captured the 13 static DEBUG previews, public SFW only, on a disposable iPhone.')
+    print('Captured 11 static DEBUG previews, public SFW only, on a disposable simulator.')
 
 
 def main():

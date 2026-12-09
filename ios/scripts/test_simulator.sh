@@ -33,23 +33,23 @@ GROUPS = {
     'home-dark': (480, 240, (UI + 'testDarkPinnedSortButtonsSurviveScrollAndTabReturn',)),
     'home-startup': (540, 300, (UI + 'testHomeSortingSurvivesRepeatedColdLaunchAndForeground',)),
     'feed-random': (480, 240, (UI + 'testPublicRandomKeepsScrollingAcrossSeedDrift',)),
+    'random-auth': (650, 265, (UI + 'testAuthorizedSketchyRandomKeepsScrolling', UI + 'testAuthorizedAdultRandomKeepsScrolling')),
     'feed-return': (540, 300, (UI + 'testReturningFromSearchKeepsTheSameHomePageAndViewport',)),
     'home-touch': (540, 325, (UI + 'testHomeSortDragsStartingOnCardsNeverOpenDetail',)),
     'preview-authorization': (600, 390, (UI + 'testAuthorizedSensitiveDetailsUseTheStandardPreviewLoading',)),
     'preview-transition': (540, 300, (UI + 'testSlowPreviewCanScrollToRelatedWithoutLoadingBarAndKeepsActionsAligned',)),
-    'discovery': (540, 300, (UI + 'testDiscoveryRowsAndThemeCollectionLoadBeyondFirstPage',)),
     'filters': (480, 240, (UI + 'testFilterDirectionsShareAHorizontalGlassRailAndCancelKeepsStoredValue',)),
     'purity-ui': (480, 240, (UI + 'testLockedPurityRequiresAuthorization',)),
     'collection-purity': (480, 240, (UI + 'testCollectionLockedPurityRequiresOriginalKeySettings',)),
     'home-controls': (600, 180, (UI + 'testHomeSortRailAndRankingRange', UI + 'testHomePurityToggleAndPersistence')),
     'search': (450, 210, (UI + 'testNativeSearchResultsAndRemovableHistory',)),
     'detail': (540, 300, (UI + 'testWallpaperPreviewShowsImmersiveControlsAndReturnsToFeed',)),
-    'navigation': (420, 180, (UI + 'testNativeTabLensAndDiscoveryCollection',)),
+    'navigation': (520, 270, (UI + 'testNavigationKeepsThreeDestinationsAndSeparateSearch',)),
     'settings': (360, 150, (UI + 'testSettingsTabShowsAppearanceAndReturnsHome',)),
 }
 # Authorization remains an alias for existing local callers, not a duplicate in all.
 GROUPS['authorization'] = GROUPS['purity-ui']
-VISUAL = {'home-scroll', 'home-dark', 'home-startup', 'feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'preview-transition', 'discovery', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
+VISUAL = {'home-scroll', 'home-dark', 'home-startup', 'feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'preview-transition', 'random-auth', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
 args = sys.argv[1:] or ['all']
 previews = args == ['all', '--previews']
 if not previews and args != ['all'] and (any(x not in GROUPS for x in args) or len(set(args)) != len(args)):
@@ -136,19 +136,25 @@ def choose_model():
                 for item in load('simulator-runtimes.json')['runtimes']
                 if item.get('isAvailable') and '.iOS-' in item['identifier']}
     requested = os.environ.get('SIMULATOR_UDID')
+    family = os.environ.get('QIBI_SIMULATOR_FAMILY', 'iPhone')
+    if family not in ('iPhone', 'iPad'):
+        raise SystemExit('QIBI_SIMULATOR_FAMILY must be iPhone or iPad')
     candidates = []
     for runtime, devices in load('simulator-devices.json')['devices'].items():
         if runtimes.get(runtime, (0,))[0] != 26:
             continue
         for device in devices:
             kind = device.get('deviceTypeIdentifier', '')
-            if ('iPhone' in kind and device.get('isAvailable')
+            if (family in kind and device.get('isAvailable')
                     and (not requested or requested == device['udid'])):
                 candidates.append({**device, 'runtime': runtime, 'version': runtimes[runtime]})
     if not candidates:
-        raise SystemExit('No available iOS 26 iPhone type. SIMULATOR_UDID optionally selects an existing device as a model, without modifying it.')
+        raise SystemExit(f'No available iOS 26 {family} type. SIMULATOR_UDID optionally selects an existing device as a model, without modifying it.')
 
     def preference(device):
+        if family == 'iPad':
+            match = re.fullmatch(r'iPad Pro 11-inch \(M(\d+)\)', device['name'])
+            return device['version'], int(match[1]) if match else 0, 0, device['name'], device['udid']
         match = re.fullmatch(r'iPhone\s+(\d+)(.*)', device['name'])
         generation = int(match[1]) if match else 0
         rank = {'Pro': 4, '': 3, 'Pro Max': 2, 'Plus': 1}.get(match[2].strip(), 0) if match else 0

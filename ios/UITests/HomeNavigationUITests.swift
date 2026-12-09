@@ -7,7 +7,17 @@ final class HomeNavigationUITests: XCTestCase {
     private enum MissingUI: Error { case contract }
     private let sorts = ["random", "latest", "popular", "toplist", "favorites", "views"]
     private let directions = ["全部", "横向", "纵向"]
-    private let tabs = ["首页", "发现", "收藏", "设置"]
+    private enum DockTab: Int, CaseIterable {
+        case home = 0, favorites = 2, settings = 3
+
+        var label: String {
+            switch self {
+            case .home: "首页"
+            case .favorites: "收藏"
+            case .settings: "设置"
+            }
+        }
+    }
 
     func testHomeSortRailAndRankingRange() throws {
         let app = launch()
@@ -221,8 +231,8 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertEqual(afterFeed.minY, beforeFeed.minY, accuracy: 2, "Only the content, not the viewport, scrolls")
         XCTAssertEqual(afterFeed.width, beforeFeed.width, accuracy: 2)
         if appearance == "2" {
-            try tap(tab(3, in: app), "settings before returning to the dark home")
-            try tap(tab(0, in: app), "return to dark home")
+            try tap(tab(.settings, in: app), "settings before returning to the dark home")
+            try tap(tab(.home, in: app), "return to dark home")
             try ready(latest, "sorting button remains visible after a tab round trip")
             let random = sort("random", in: app)
             try reveal(random, on: sortRail, towardTrailing: false)
@@ -339,6 +349,34 @@ final class HomeNavigationUITests: XCTestCase {
         attach("random-seed-drift-third", in: app)
     }
 
+    func testAuthorizedSketchyRandomKeepsScrolling() throws {
+        try verifyAuthorizedRandom(purity: "sketchyOnly", base: 3000, tier: "Sketchy", label: "random-sketchy-third-page")
+    }
+
+    func testAuthorizedAdultRandomKeepsScrolling() throws {
+        try verifyAuthorizedRandom(purity: "nsfw", base: 4000, tier: "NSFW", label: "random-adult-third-page")
+    }
+
+    private func verifyAuthorizedRandom(purity: String, base: Int, tier: String, label: String) throws {
+        let app = launch(preferences: ["-discover.sort": "random", "-discover.purity": purity,
+                                      "-home.showsPurity": "YES", "-appearance": "1"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-authorized-preview"])
+        let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        let first = feed.buttons["wallpaper.qa\(base)"].firstMatch
+        try ready(first, "first authorized random page of \(tier)")
+        try selected(sort("random", in: app), "random sorting")
+        try selected(app.buttons["home.purity.\(purity)"].firstMatch, "only \(tier) is requested")
+        XCTAssertFalse(app.buttons["home.purity.sfw"].firstMatch.isSelected)
+        XCTAssertTrue(first.label.contains(tier))
+        try scrollToNewFixtureCard("qa\(base + 13)", in: feed, reason: "second authorized page with a new seed")
+        let third = "qa\(base + 24)"
+        try scrollToNewFixtureCard(third, in: feed, reason: "third authorized page after another changed seed")
+        XCTAssertTrue(feed.buttons["wallpaper.\(third)"].firstMatch.label.contains(tier))
+        XCTAssertFalse(feed.staticTexts["服务器响应异常，请稍后重试。"].exists)
+        XCTAssertFalse(app.buttons["detail.back"].firstMatch.exists)
+        attach(label, in: app)
+    }
+
     func testReturningFromSearchKeepsTheSameHomePageAndViewport() throws {
         let app = launch(preferences: ["-discover.sort": "latest", "-home.showsPurity": "NO", "-appearance": "1"],
                          extraArguments: ["--qibi-test-presentation", "--qibi-test-feed-continuity"])
@@ -358,7 +396,7 @@ final class HomeNavigationUITests: XCTestCase {
         try scrollToNewFixtureCard("qa0513", in: results, reason: "browse into the second search result page")
         attach("search-feed-browsed", in: app)
 
-        try tap(tab(0, in: app), "return directly from results to Home")
+        try tap(tab(.home, in: app), "return directly from results to Home")
         // A second page-one request would yield qa08xx instead, including on later pages.
         // Never scroll here to make the assertion pass; the prior content must still be visible.
         try ready(anchor, "the same Home page-two card without any new scroll or reload")
@@ -538,7 +576,7 @@ final class HomeNavigationUITests: XCTestCase {
         try ready(id("detail.more", in: app), "more control")
         try ready(app.buttons["detail.save"].firstMatch, "original save control (do not request Photos access)")
         try ready(app.buttons["detail.favorite"].firstMatch, "local favorite control")
-        XCTAssertFalse(tab(0, in: app).isHittable, "The immersive view has no usable root dock")
+        XCTAssertFalse(tab(.home, in: app).isHittable, "The immersive view has no usable root dock")
         let zoom = app.buttons["detail.zoom"].firstMatch
         try visible(zoom, "loaded wallpaper framing control", timeout: 40)
         try ready(app.buttons["detail.relatedHandle"].firstMatch, "similar wallpapers handle")
@@ -582,92 +620,70 @@ final class HomeNavigationUITests: XCTestCase {
         try tap(confirm.buttons["取消"].firstMatch, "cancel without blocking or removing favorites")
         try tap(back, "return from wallpaper detail")
         try ready(app.buttons["home.togglePurity"].firstMatch, "returned home feed")
-        try selected(tab(0, in: app), "returned home tab")
+        try selected(tab(.home, in: app), "returned home tab")
     }
 
-    func testNativeTabLensAndDiscoveryCollection() throws {
-        let app = launch()
-        let home = tab(0, in: app)
-        let discover = tab(1, in: app)
-        try ready(home, "native home tab")
-        try ready(discover, "native discovery tab")
+    func testNavigationKeepsThreeDestinationsAndSeparateSearch() throws {
+        let app = launch(extraArguments: ["--qibi-test-presentation"])
+        let home = tab(.home, in: app)
+        let favorites = tab(.favorites, in: app)
+        let settings = tab(.settings, in: app)
+        try requireFullDock(in: app)
         try selected(home, "initial home tab")
-        XCTAssertLessThan(home.frame.midX, discover.frame.midX)
-        let center = CGVector(dx: 0.5, dy: 0.5)
-        attach("navigation-drag-before", in: app)
-        // Public XCUITest element-relative drag. No coordinate tap or fallback selection.
-        home.coordinate(withNormalizedOffset: center).press(forDuration: 0.45,
-            thenDragTo: discover.coordinate(withNormalizedOffset: center), withVelocity: .slow,
-            thenHoldForDuration: 0.20)
-        try selected(discover, "discovery tab after dragging")
-        XCTAssertFalse(home.isSelected)
-        let seeAll = id("discover.seeAll.space", in: app)
-        try ready(seeAll, "discovery space section action")
-        try ready(searchTab(in: app), "discovery search tab")
-        attach("navigation-drag-after", in: app)
-        try tap(seeAll, "see all space wallpapers")
-        try checkCollection("太空", in: app)
-        try visible(wallpapers(in: app).firstMatch, "public SFW space wallpapers", timeout: 30)
-        attach("discover-space-collection", in: app)
-        try returnFromCollection(in: app)
-        try ready(seeAll, "returned discovery section")
-        let favorites = tab(2, in: app)
-        try tap(favorites, "favorites tab")
-        try selected(favorites, "favorites tab")
+        XCTAssertLessThan(home.frame.midX, favorites.frame.midX)
+        XCTAssertLessThan(favorites.frame.midX, settings.frame.midX)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+            "navigation.tab.1", "发现")).firstMatch.exists, "Discover must not appear in either dock")
+        let fallback = app.scrollViews["navigation.menuRail"].firstMatch.exists
+        attach("navigation-three-tabs", in: app)
+        if fallback {
+            try tap(favorites, "compatibility Favorites tab")
+        } else {
+            // Move the native selected lens directly to Favorites, without a fallback tap.
+            let center = CGVector(dx: 0.5, dy: 0.5)
+            home.coordinate(withNormalizedOffset: center).press(forDuration: 0.45,
+                thenDragTo: favorites.coordinate(withNormalizedOffset: center), withVelocity: .slow,
+                thenHoldForDuration: 0.20)
+        }
+        try selected(favorites, "Favorites is selected")
         try visible(id("favorites.screen", in: app), "local favorites screen")
-        try ready(searchTab(in: app), "favorites search tab")
-        attach("favorites-root", in: app)
-        try tap(home, "return to home tab")
-        try selected(home, "restored home tab")
-    }
-
-    func testDiscoveryRowsAndThemeCollectionLoadBeyondFirstPage() throws {
-        let app = launch()
-        try tap(tab(1, in: app), "discovery tab")
-        let row = app.scrollViews["discover.row.space"].firstMatch
-        try visible(row, "loaded space preview", timeout: 40)
-        try expect("Space row displays every item from page one, not a ten-item prefix", timeout: 35) {
-            (Int(row.value as? String ?? "") ?? 0) >= 24
+        attach("navigation-favorites", in: app)
+        try tap(settings, "settings tab remains available")
+        try visible(id("settings.appearance", in: app), "unchanged Settings appearance control")
+        try selected(settings, "settings tab is selected")
+        try tap(home, "return to Home")
+        try ready(app.scrollViews["home.wallpaperScroll"].firstMatch, "home grid")
+        try tap(searchTab(in: app), "independent search button")
+        let entry = app.scrollViews["search.screen"].firstMatch
+        try tap(entry.buttons["search.suggestion.nature"].firstMatch, "search for nature")
+        try checkCollection("“nature” 的搜索结果", in: app)
+        try visible(app.scrollViews["collection.screen"].buttons["wallpaper.qa0000"].firstMatch,
+                    "search grid still loads wallpapers")
+        attach("navigation-search-results", in: app)
+        if fallback {
+            try returnFromCollection(in: app)
+            try tap(app.buttons["search.close"].firstMatch, "close compatibility search")
+        } else {
+            try tap(home, "return directly from native search results")
         }
-        attach("discover-space-first-page", in: app)
-        for _ in 0..<14 {
-            if (Int(row.value as? String ?? "") ?? 0) > 24 { break }
-            row.swipeLeft(velocity: .fast)
-        }
-        try expect("The horizontal space preview fetches the real second page", timeout: 40) {
-            (Int(row.value as? String ?? "") ?? 0) > 24
-        }
-        attach("discover-space-row-second-page", in: app)
-        try tap(app.buttons["discover.seeAll.space"].firstMatch, "see all space")
-        try checkCollection("太空", in: app)
-        let collection = app.scrollViews["collection.screen"].firstMatch
-        try expect("Full theme collection loads a first page", timeout: 40) {
-            (Int(collection.value as? String ?? "") ?? 0) >= 24
-        }
-        for _ in 0..<12 {
-            if (Int(collection.value as? String ?? "") ?? 0) > 24 { break }
-            collection.swipeUp(velocity: .fast)
-        }
-        try expect("Full theme collection is not capped at the tiny hot subset", timeout: 40) {
-            (Int(collection.value as? String ?? "") ?? 0) > 24
-        }
-        attach("discover-space-collection-second-page", in: app)
+        try selected(home, "restored home tab after search")
+        try requireFullDock(in: app)
     }
 
     func testSettingsTabShowsAppearanceAndReturnsHome() throws {
         let app = launch()
-        let settings = tab(3, in: app)
+        let settings = tab(.settings, in: app)
         try tap(settings, "settings tab")
         try visible(id("settings.appearance", in: app), "settings appearance control")
         try selected(settings, "settings tab")
         try ready(searchTab(in: app), "settings search tab")
-        let home = tab(0, in: app)
+        let home = tab(.home, in: app)
         try tap(home, "return from settings")
         try selected(home, "restored home tab")
     }
 
     private func requireFullDock(in app: XCUIApplication) throws {
-        for index in tabs.indices { try ready(tab(index, in: app), "persistent bottom tab \(tabs[index])") }
+        for item in DockTab.allCases { try ready(tab(item, in: app), "persistent bottom tab \(item.label)") }
         try ready(searchTab(in: app), "persistent independent search button")
     }
 
@@ -783,9 +799,12 @@ final class HomeNavigationUITests: XCTestCase {
         throw MissingUI.contract
     }
 
-    private func tab(_ index: Int, in app: XCUIApplication) -> XCUIElement {
-        app.tabBars.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
-                                                 "navigation.tab.\(index)", tabs[index])).firstMatch
+    private func tab(_ tab: DockTab, in app: XCUIApplication) -> XCUIElement {
+        let identifier = "navigation.tab.\(tab.rawValue)"
+        let dock = app.scrollViews["navigation.menuRail"].firstMatch
+        if dock.exists { return dock.buttons[identifier].firstMatch }
+        return app.tabBars.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+                                                        identifier, tab.label)).firstMatch
     }
 
     private func searchTab(in app: XCUIApplication) -> XCUIElement {

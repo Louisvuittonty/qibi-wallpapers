@@ -73,7 +73,7 @@ struct APIKeySettingsView: View {
                 }
             }
 
-            QibiGlassSection("本机内容授权", footer: "本机会记住你的选择。首次开启须先验证密钥并主动确认；以后重启会自动恢复并复核，无需手动重开。授权不可用或关闭后仅显示 SFW。发现页也会记住上次分级；验证成功不等于原站允许访问所有内容。") {
+            QibiGlassSection("本机内容授权", footer: "本机会记住你的选择。首次开启须先验证密钥并主动确认；以后重启会自动恢复并复核，无需手动重开。授权不可用或关闭后仅显示 SFW。首页也会记住上次分级；验证成功不等于原站允许访问所有内容。") {
                 Toggle("允许敏感内容（Sketchy / NSFW）", isOn: Binding(
                     get: { access.sensitiveEnabled },
                     set: { enabled in
@@ -121,7 +121,7 @@ struct APIKeySettingsView: View {
             }
             Button("取消", role: .cancel) { consentRevision = nil }
         } message: {
-            Text("仅当你已达到所在地法定成年年龄，且当地法律允许访问此类内容时开启。本机会记住这次选择；首次使用默认 SFW，之后沿用你在发现页主动选择的分级。此自我确认不是真正的年龄验证，也不会绕过 Wallhaven 账户限制。")
+            Text("仅当你已达到所在地法定成年年龄，且当地法律允许访问此类内容时开启。本机会记住这次选择；首次使用默认 SFW，之后沿用你在首页主动选择的分级。此自我确认不是真正的年龄验证，也不会绕过 Wallhaven 账户限制。")
         }
         .onChange(of: access.revision) { _, _ in clearDraftAndConsent() }
         .onChange(of: scenePhase) { _, phase in

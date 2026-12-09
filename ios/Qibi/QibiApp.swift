@@ -2,12 +2,12 @@ import SwiftUI
 import UIKit
 
 enum QibiRootTab: Int, CaseIterable {
-    case home, discover, favorites, settings
+    // Keep the surviving destinations' accessibility IDs stable.
+    case home = 0, favorites = 2, settings = 3
 
     var title: LocalizedStringKey {
         switch self {
         case .home: "首页"
-        case .discover: "发现"
         case .favorites: "收藏"
         case .settings: "设置"
         }
@@ -16,7 +16,6 @@ enum QibiRootTab: Int, CaseIterable {
     var symbol: String {
         switch self {
         case .home: "house.fill"
-        case .discover: "sparkles"
         case .favorites: "heart.fill"
         case .settings: "gearshape.fill"
         }
@@ -75,8 +74,7 @@ private struct RootView: View {
     init() {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
-        _selectedTab = State(initialValue: args.contains("--qibi-preview-settings") ? .settings
-                             : args.contains("--qibi-preview-discover") ? .discover : .home)
+        _selectedTab = State(initialValue: args.contains("--qibi-preview-settings") ? .settings : .home)
         _showsSearch = State(initialValue: args.contains("--qibi-preview-search"))
         #else
         _selectedTab = State(initialValue: .home)
@@ -221,14 +219,13 @@ private struct RootView: View {
                 rootPage(for: tab)
             }
         }
-        // Invalidate the three content stacks, not Settings, when access changes.
+        // Invalidate content stacks, not Settings, when access changes.
         .id(tab == .settings ? nil : access.revision)
     }
 
     @ViewBuilder private func rootPage(for tab: QibiRootTab) -> some View {
         switch tab {
         case .home: HomeView(feed: homeFeed)
-        case .discover: ThemedDiscoverView()
         case .favorites: FavoritesView()
         case .settings: SettingsView()
         }

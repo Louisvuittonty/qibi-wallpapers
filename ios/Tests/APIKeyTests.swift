@@ -601,26 +601,82 @@ final class APIKeyTests: XCTestCase {
     }
 
     @MainActor
-    func testAuthenticatedPaginationRejectsWrongPageOrChangedSeedWithoutAdvancing() async {
+    func testAuthenticatedRandomAcceptsChangedSeedsForEveryPurityMask() async throws {
+        let access = APIAccess(apiKey: offlineAPIKey, allowsSensitive: true)
+        for filter in PurityFilter.allCases {
+            let tiers = ["sfw", "sketchy", "nsfw"].filter { filter.includes($0) }
+            let first = tiers.enumerated().map { offset, tier in
+                AuthFixture.wallpaper("first\(offset)", purity: tier)
+            }
+            let last = AuthFixture.wallpaper("last01", purity: try XCTUnwrap(tiers.last))
+            let pages = [first, first, [first[0], last]]
+            // Also cover a missing page-one seed; otherwise the returned seed is pinned.
+            let initialSeed: String? = filter == .sfwAndNsfw ? nil : "seed01"
+            let seeds: [String?] = [initialSeed, "seed02", "seed03"]
+            let counts = KeyTestBox<[Int]>([])
+            let mask = filter.apiValue
+            let harness = AuthHTTPHarness { request in
+                let url = try XCTUnwrap(request.url)
+                XCTAssertEqual(url.host, "wallhaven.cc")
+                XCTAssertEqual(url.path, "/api/v1/search")
+                let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+                let query = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+                let number = try XCTUnwrap(Int(query["page"] ?? ""))
+                guard (1...3).contains(number) else { throw WallhavenAPIError.invalidParameters }
+                counts.update { $0.append(number) }
+                XCTAssertEqual(query["sorting"], "random")
+                XCTAssertEqual(query["purity"], mask)
+                XCTAssertEqual(query["seed"], number == 1 ? "init01" : initialSeed ?? "init01")
+                XCTAssertFalse(url.absoluteString.contains(offlineAPIKey))
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-API-Key"), offlineAPIKey)
+                let page = SearchPage(data: pages[number - 1], meta: PageMeta(currentPage: number, lastPage: 3,
+                                      total: 24 * 3, seed: seeds[number - 1]))
+                return (AuthFixture.response(request), try AuthFixture.searchData(page, perPageAsString: true))
+            }
+            let store = FeedStore(api: harness.api, seedGenerator: { "init01" })
+            await store.reload(query: "", kind: .random, filters: SearchFilters(purity: filter), access: access)
+            XCTAssertEqual(store.wallpapers.map(\.id), first.map(\.id), mask)
+            await store.loadMore() // The entire page repeats, but its accepted revision advances.
+            XCTAssertEqual(store.wallpapers.map(\.id), first.map(\.id), mask)
+            XCTAssertNil(store.apiError, mask)
+            XCTAssertEqual(store.pageRevision, 2, mask)
+            XCTAssertTrue(store.hasMore, mask)
+            await store.loadMore()
+            XCTAssertEqual(store.wallpapers.map(\.id), (first + [last]).map(\.id), mask)
+            XCTAssertNil(store.errorMessage, mask)
+            XCTAssertEqual(store.pageRevision, 3, mask)
+            XCTAssertFalse(store.hasMore, mask)
+            XCTAssertEqual(counts.read(), [1, 2, 3], mask)
+        }
+    }
+
+    @MainActor
+    func testAuthenticatedPaginationRejectsWrongPageMalformedSeedAndExcludedRowsWithoutAdvancing() async {
         let first = AuthFixture.page(purity: "nsfw", last: 2, seed: "seed01")
-        let wrongPage = AuthFixture.page(["bbbbbb"], purity: "nsfw", current: 3, last: 3, seed: "seed01")
-        let wrongSeed = AuthFixture.page(["bbbbbb"], purity: "nsfw", current: 2, last: 2, seed: "seed02")
-        let correct = AuthFixture.page(["cccccc"], purity: "nsfw", current: 2, last: 2, seed: "seed01")
-        let api = AuthQueueAPI([.success(first), .success(wrongPage), .success(wrongSeed), .success(correct)])
+        let wrongPage = AuthFixture.page(["bbbbbb"], purity: "nsfw", current: 1, last: 2, seed: "seed02")
+        let malformed = AuthFixture.page(["bbbbbb"], purity: "nsfw", current: 2, last: 2, seed: "seed02\n")
+        let excludedDuplicate = AuthFixture.page(["aaaaaa"], purity: "sketchy", current: 2, last: 2, seed: "seed02")
+        let unknown = AuthFixture.page(["bbbbbb"], purity: "unknown", current: 2, last: 2, seed: "seed02")
+        let correct = AuthFixture.page(["cccccc"], purity: "nsfw", current: 2, last: 2, seed: "seed02")
+        let api = AuthQueueAPI([.success(first), .success(wrongPage), .success(malformed),
+                                .success(excludedDuplicate), .success(unknown), .success(correct)])
         let store = FeedStore(api: api, seedGenerator: { "init01" })
         await store.reload(query: "", kind: .random, filters: SearchFilters(purity: .nsfw),
                            access: APIAccess(apiKey: offlineAPIKey, allowsSensitive: true))
-        for _ in 0..<2 {
+        for error in [WallhavenAPIError.invalidResponse, .invalidResponse, .unsafeContent, .unsafeContent] {
             await store.loadMore()
             XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa"])
-            XCTAssertEqual(store.errorMessage, WallhavenAPIError.invalidResponse.errorDescription)
+            XCTAssertEqual(store.apiError, error)
+            XCTAssertEqual(store.pageRevision, 1)
+            XCTAssertTrue(store.hasMore)
         }
         await store.loadMore()
         XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "cccccc"])
         XCTAssertNil(store.errorMessage)
+        XCTAssertFalse(store.hasMore)
         let calls = await api.recordedCalls()
-        XCTAssertEqual(calls.map(\.page), [1, 2, 2, 2])
-        XCTAssertEqual(calls.map(\.seed), ["init01", "seed01", "seed01", "seed01"])
+        XCTAssertEqual(calls.map(\.page), [1, 2, 2, 2, 2, 2])
+        XCTAssertEqual(calls.map(\.seed), ["init01", "seed01", "seed01", "seed01", "seed01", "seed01"])
     }
 
     @MainActor

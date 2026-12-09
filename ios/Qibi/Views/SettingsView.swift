@@ -135,7 +135,7 @@ private struct HelpView: View {
     var body: some View {
         List {
             Section("如何搜索") {
-                Text("原站主要使用英文标签。点击底部独立搜索按钮输入 nature、minimalism、city 等词，或在发现页选择中文主题。搜索也支持原站语法，例如 +nature -people。")
+                Text("原站主要使用英文标签。点击底部独立搜索按钮输入 nature、minimalism、city 等词。搜索也支持原站语法，例如 +nature -people。")
                 Text("热门使用原站 hot 排序；排行榜可选择近 1 天至近 1 年的七个范围。随机翻页保持同一个种子，下拉刷新会开启新一轮。")
             }
             Section("如何下载和设为壁纸") {

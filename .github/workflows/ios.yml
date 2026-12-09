@@ -12,7 +12,7 @@ on:
         description: Simulator validation scope (the device candidate is packaged independently)
         type: choice
         default: full
-        options: [full, filters, content, presentation, feed, feed-ui, touch-preview, touch-ui]
+        options: [full, filters, content, presentation, feed, feed-ui, touch-preview, touch-ui, random-dock]
 
 permissions:
   contents: read
@@ -31,12 +31,13 @@ jobs:
       max-parallel: 3
       matrix: >-
         ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && (
-          inputs.focus == 'touch-ui' && '{"include":[{"label":"test-home-touch","batches":"home-touch","job_minutes":38,"test_minutes":30}]}'
+          inputs.focus == 'random-dock' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-auth-random","batches":"random-auth feed-random","job_minutes":42,"test_minutes":34},{"label":"test-navigation-phone","batches":"navigation","job_minutes":38,"test_minutes":30},{"label":"test-navigation-tablet","batches":"navigation","family":"iPad","job_minutes":38,"test_minutes":30}]}'
+          || inputs.focus == 'touch-ui' && '{"include":[{"label":"test-home-touch","batches":"home-touch","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'touch-preview' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-touch","batches":"home-touch","job_minutes":38,"test_minutes":30},{"label":"test-preview-authorization","batches":"preview-authorization","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'feed-ui' && '{"include":[{"label":"test-random-pages","batches":"feed-random","job_minutes":38,"test_minutes":30},{"label":"test-return-home","batches":"feed-return","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'feed' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-random-pages","batches":"feed-random","job_minutes":38,"test_minutes":30},{"label":"test-return-home","batches":"feed-return","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'presentation' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-startup","batches":"home-startup home-controls","job_minutes":44,"test_minutes":36},{"label":"test-pinned-dock","batches":"home-scroll home-dark","job_minutes":44,"test_minutes":36},{"label":"test-slow-preview","batches":"preview-transition","job_minutes":38,"test_minutes":30}]}'
-          || inputs.focus == 'content' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-scroll","batches":"home-scroll","job_minutes":38,"test_minutes":30},{"label":"test-home-dark","batches":"home-dark","job_minutes":38,"test_minutes":30},{"label":"test-detail","batches":"detail","job_minutes":40,"test_minutes":32},{"label":"test-discovery","batches":"discovery","job_minutes":40,"test_minutes":32}]}'
+          || inputs.focus == 'content' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-scroll","batches":"home-scroll","job_minutes":38,"test_minutes":30},{"label":"test-home-dark","batches":"home-dark","job_minutes":38,"test_minutes":30},{"label":"test-detail","batches":"detail","job_minutes":40,"test_minutes":32}]}'
           || inputs.focus == 'filters' && '{"include":[{"label":"test-filters","batches":"filters","job_minutes":38,"test_minutes":30},{"label":"test-purity-home","batches":"purity-ui","job_minutes":38,"test_minutes":30}]}'
           || '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-scroll","batches":"home-scroll","job_minutes":38,"test_minutes":30},{"label":"test-filters","batches":"filters","job_minutes":38,"test_minutes":30},{"label":"test-purity-home","batches":"purity-ui","job_minutes":38,"test_minutes":30},{"label":"test-purity-collection","batches":"collection-purity","job_minutes":38,"test_minutes":30},{"label":"test-regressions","batches":"home-controls search detail navigation settings","job_minutes":70,"test_minutes":62}]}')
           || '{"include":[{"label":"build","batches":"all","job_minutes":95,"test_minutes":75}]}') }}
@@ -60,10 +61,11 @@ jobs:
           sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-      - name: Run independent iPhone XCTest batches and validate preview evidence
+      - name: Run independent iOS XCTest batches and validate preview evidence
         timeout-minutes: ${{ matrix.test_minutes }}
         env:
           QIBI_TEST_BATCHES: ${{ matrix.batches }}
+          QIBI_SIMULATOR_FAMILY: ${{ matrix.family || 'iPhone' }}
         run: |
           if [[ "$QIBI_TEST_BATCHES" == all ]]; then
             bash scripts/test_simulator.sh all --previews

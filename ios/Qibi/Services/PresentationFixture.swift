@@ -64,6 +64,23 @@ enum PresentationFixture {
         return (rows, meta)
     }
 
+    static func authorizedRandomPage(mask: String, page: Int, seed: String?) throws -> ([Wallpaper], [String: Any]) {
+        guard mask.count == 3, let bits = Int(mask, radix: 2), (1...7).contains(bits),
+              (1...3).contains(page), let seed, seed.utf8.count == 6, Wallpaper.isValidID(seed),
+              page == 1 || seed == "ap0001" else { throw URLError(.badServerResponse) }
+        let tiers = [(4, "sfw"), (2, "sketchy"), (1, "nsfw")].filter { (bits & $0.0) != 0 }.map { $0.1 }
+        let base = [2: 3000, 1: 4000][bits] ?? (5000 + 100 * bits)
+        let size = 12
+        func row(_ offset: Int) -> Wallpaper { wallpaper(base + offset, purity: tiers[offset % tiers.count]) }
+        let offset = (page - 1) * size
+        var rows = (offset..<(offset + size)).map(row)
+        if page == 2 { rows[0] = row(0) }
+        // HTTP 200 with valid but changed response seeds and the authenticated
+        // string page size. Each continuation must send the pinned first seed.
+        return (rows, ["current_page": page, "last_page": 3, "per_page": String(size),
+                       "total": 3 * size, "seed": String(format: "ap%04d", page)])
+    }
+
     static func wallpaper(_ index: Int) -> Wallpaper { wallpaper(index, purity: purity(of: index)) }
 
     static func wallpaper(_ index: Int, purity: String) -> Wallpaper {
@@ -132,7 +149,11 @@ final class PresentationFixtureProtocol: URLProtocol {
                 let query = items.first(where: { $0.name == "q" })?.value ?? ""
                 let sorting = items.first(where: { $0.name == "sorting" })?.value ?? ""
                 let payload: ([Wallpaper], [String: Any])
-                if authorizedFixture && header != nil {
+                if authorizedFixture && header != nil && query.isEmpty && sorting == "random" {
+                    let mask = items.first(where: { $0.name == "purity" })?.value ?? ""
+                    let seed = items.first(where: { $0.name == "seed" })?.value
+                    payload = try PresentationFixture.authorizedRandomPage(mask: mask, page: page, seed: seed)
+                } else if authorizedFixture && header != nil {
                     let mask = Array(items.first(where: { $0.name == "purity" })?.value ?? "100")
                     guard mask.count == 3 else { throw URLError(.badURL) }
                     let indices = [[0], [8001], [8002, 8003]].enumerated().flatMap { bit, indices in
