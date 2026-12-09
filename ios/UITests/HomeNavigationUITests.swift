@@ -373,13 +373,17 @@ final class HomeNavigationUITests: XCTestCase {
     private func scrollToNewFixtureCard(_ id: String, in scroll: XCUIElement, reason: String) throws {
         try ready(scroll, "scroll container for \(reason)")
         let target = scroll.buttons["wallpaper.\(id)"].firstMatch
+        let app = XCUIApplication()
+        // Swipe in the space between the two columns, not inside a NavigationLink.
+        // Element swipeUp on this scroll hierarchy opened a card on the first attempt.
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.76))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.29))
         for _ in 0..<5 {
             if target.exists && target.isHittable { return }
-            if target.exists && target.frame.midY < scroll.frame.minY + 40 {
-                scroll.swipeDown(velocity: .slow)
-            } else {
-                scroll.swipeUp(velocity: .slow)
-            }
+            let reverse = target.exists && target.frame.midY < scroll.frame.minY + 40
+            let start = reverse ? upper : lower
+            let end = reverse ? lower : upper
+            start.press(forDuration: 0.02, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.09)
         }
         try ready(target, reason)
     }
