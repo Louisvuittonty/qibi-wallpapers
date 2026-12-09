@@ -427,7 +427,13 @@ final class HomeNavigationUITests: XCTestCase {
 
     func testSearchKeepsResultsAcrossHomeAndFavorites() throws {
         let app = launch(preferences: ["-discover.sort": "latest", "-appearance": "1", "-search.history": "[]"],
-                         extraArguments: ["--qibi-test-presentation", "--qibi-test-search-return"])
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-search-return",
+                                          "--qibi-test-feed-continuity"])
+        let homeFeed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        try ready(homeFeed.buttons["wallpaper.qa0200"].firstMatch, "initial Home actually displays wallpapers")
+        try scrollToNewFixtureCard("qa0213", in: homeFeed, reason: "Home page two before searching")
+        let homeAnchor = homeFeed.buttons["wallpaper.qa0213"].firstMatch
+        let initialHomeFrame = homeAnchor.frame
         let results = app.scrollViews["collection.screen"].firstMatch
         let title = app.staticTexts["collection.title"].firstMatch
         let home = tab(.home, in: app), favorite = tab(.favorites, in: app)
@@ -461,14 +467,20 @@ final class HomeNavigationUITests: XCTestCase {
             return anchor.frame
         }
         try tap(home, "leave results for Home")
-        try ready(app.scrollViews["home.wallpaperScroll"].firstMatch, "Home before returning to Search")
+        attach("search-return-home-after-switch", in: app)
+        try ready(homeAnchor, "Home still shows its original loaded page-two wallpaper")
+        let restoredHomeFrame = homeAnchor.frame
+        XCTAssertEqual(restoredHomeFrame.midY, initialHomeFrame.midY, accuracy: 6)
+        XCTAssertEqual(restoredHomeFrame.midX, initialHomeFrame.midX, accuracy: 3)
+        attach("search-return-home-grid", in: app)
         let afterHome = try verify("home")
         try tap(favorite, "leave results for Favorites")
         try visible(id("favorites.screen", in: app), "Favorites before returning to Search")
         let afterFavorites = try verify("favorites")
         attachJSON("search-return-geometry", ["before": rect(before), "home": rect(afterHome),
                                              "favorites": rect(afterFavorites), "id": "qa0713",
-                                             "requests": initialRequests])
+                                             "requests": initialRequests, "homeFeedBefore": rect(initialHomeFrame),
+                                             "homeFeedAfter": rect(restoredHomeFrame)])
 
         try tap(app.buttons["collection.back"].firstMatch, "explicitly leave the results")
         try ready(entry.buttons["search.history.nature"].firstMatch, "entry still has the submitted term")

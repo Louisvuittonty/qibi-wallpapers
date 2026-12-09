@@ -18,7 +18,8 @@ import struct
 EVIDENCE = {
     'home-motion': {'testHomeGridAndSortCapsuleMoveBeforeRelease': ('home-motion-geometry', 'home-motion-restored')},
     'search-return': {'testSearchKeepsResultsAcrossHomeAndFavorites': (
-        'search-return-before', 'search-return-home', 'search-return-favorites', 'search-return-geometry',
+        'search-return-before', 'search-return-home-grid', 'search-return-home',
+        'search-return-favorites', 'search-return-geometry',
     )},
     'home-pager': {'testHomeWarmSwipesKeepBothFeedsAndViewports': (
         'home-pager-latest-before', 'home-pager-hot-before', 'home-pager-latest-return', 'home-pager-hot-return',

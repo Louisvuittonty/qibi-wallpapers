@@ -52,13 +52,22 @@ final class HomeFeedShelf: ObservableObject {
 
     func pages(filters: SearchFilters, revision: UUID) -> [HomeFeedPage] {
         let keys = FeedKind.allCases.map { HomeFeedKey(kind: $0, filters: filters, authorizationRevision: revision) }
-        dropEntries { !keys.contains($0) }
-        return keys.map { key in
-            if let entry = entries[key] { return entry }
-            let entry = HomeFeedPage(key: key, api: api)
-            entries[key] = entry
-            return entry
-        }
+        retainOnly(keys)
+        return keys.map(page(for:))
+    }
+
+    /// Purely memoizes scene storage; no feed requests or published changes.
+    /// A remounted Home can render from this cache before onAppear/onChange.
+    func page(for key: HomeFeedKey) -> HomeFeedPage {
+        if let entry = entries[key] { return entry }
+        let entry = HomeFeedPage(key: key, api: api)
+        entries[key] = entry
+        return entry
+    }
+
+    func retainOnly(_ keys: [HomeFeedKey]) {
+        let keep = Set(keys)
+        dropEntries { !keep.contains($0) }
     }
 
     func discardStaleAuthorization(keeping revision: UUID) {

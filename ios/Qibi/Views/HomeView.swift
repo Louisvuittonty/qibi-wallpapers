@@ -15,7 +15,6 @@ struct HomeView: View {
     @AppStorage("home.topRange") private var range: TopRange = .oneWeek
     @AppStorage("home.showsPurity") private var showsPurity = true
     @State private var motion = HomeSwipeMotion()
-    @State private var pages: [HomeFeedPage] = []
     @State private var showsFilters = false
     @State private var showsAccessSettings = false
     @State private var selectedWallpaper: Wallpaper?
@@ -40,20 +39,19 @@ struct HomeView: View {
     }
 
     var body: some View {
-        let keys = FeedKind.allCases.map(key(for:))
+        let requestKeys = FeedKind.allCases.map(key(for:))
         HomePagingSurface(selection: $kind, motion: motion) { sort, size in
-            if let page = pages.first(where: { $0.key == key(for: sort) }) {
-                HomeFeedViewport(page: page, width: size.width, isActive: sort == kind,
-                                 notices: notices, open: openWallpaper)
-                    .id(page.key)
-            } else {
-                Color.clear
-            }
+            // Render an existing page immediately. A rebuilt native tab may
+            // appear after the initial change callback or defer it offscreen.
+            let page = feed.page(for: key(for: sort))
+            HomeFeedViewport(page: page, width: size.width, isActive: sort == kind,
+                             notices: notices, open: openWallpaper)
+                .id(page.key)
         }
         .background(QibiTheme.canvas.ignoresSafeArea())
         .qibiBrowseTopBar { homeHeader }
-        .onChange(of: keys, initial: true) { _, _ in
-            pages = feed.pages(filters: filters, revision: access.revision)
+        .onChange(of: requestKeys, initial: true) { _, keys in
+            feed.retainOnly(keys)
         }
         .navigationTitle("首页")
         .toolbar(.hidden, for: .navigationBar)

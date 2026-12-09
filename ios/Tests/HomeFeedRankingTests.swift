@@ -3,6 +3,25 @@ import XCTest
 
 @MainActor
 final class HomeFeedRankingTests: XCTestCase {
+    func testRemountedHomeResolvesExistingPageBeforeLifecycleCallbacks() async throws {
+        let api = HomeRankingFixtureAPI()
+        let shelf = HomeFeedShelf(api: api)
+        let revision = UUID()
+        let filters = SearchFilters()
+        let first = try XCTUnwrap(shelf.pages(filters: filters, revision: revision).first { $0.key.kind == .latest })
+        let request = first.key.request(access: .publicOnly)
+        await first.feed.loadIfNeeded(request)
+        await first.feed.loadMore()
+        first.verticalOffset = 240
+        let resumed = shelf.page(for: HomeFeedKey(kind: .latest, filters: filters, authorizationRevision: revision))
+        XCTAssertTrue(first === resumed)
+        XCTAssertEqual(resumed.verticalOffset, 240)
+        XCTAssertEqual(resumed.feed.wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+        await resumed.feed.loadIfNeeded(request)
+        let calls = await api.recorded()
+        XCTAssertEqual(calls.map(\.page), [1, 2])
+    }
+
     func testWarmHomeFeedsKeepTheirPagesSeedAndIndependentOffsets() async throws {
         let api = HomeRankingFixtureAPI()
         let shelf = HomeFeedShelf(api: api)
