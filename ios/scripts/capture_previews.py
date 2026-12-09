@@ -97,10 +97,21 @@ def export_evidence(out, groups):
                         raise SystemExit(f'{group}/{method}: expected a genuine full-screen iPhone PNG')
                 else:
                     geometry = json.loads(raw)
-                    if (geometry['afterSort']['y'] - geometry['beforeSort']['y']) ** 2 > 144:
-                        raise SystemExit('Pinned rail geometry changed beyond tolerance')
-                    if geometry['afterCard'] and geometry['afterCard']['y'] >= geometry['beforeCard']['y'] - 24:
-                        raise SystemExit('No verified upward wallpaper movement')
+                    if group == 'feed-return':
+                        before, after = geometry['before'], geometry['after']
+                        if geometry['source'] != 'offline-simulator-fixture' or geometry['id'] != 'qa0213':
+                            raise SystemExit('Missing the expected offline Home page-two anchor')
+                        if min(before['width'], before['height'], after['width'], after['height']) <= 0:
+                            raise SystemExit('Invalid Home return geometry')
+                        x_delta = (after['x'] + after['width'] / 2) - (before['x'] + before['width'] / 2)
+                        y_delta = (after['y'] + after['height'] / 2) - (before['y'] + before['height'] / 2)
+                        if not (abs(x_delta) <= 4 and abs(y_delta) <= 24):
+                            raise SystemExit('Home return changed the visible card position beyond tolerance')
+                    else:
+                        if (geometry['afterSort']['y'] - geometry['beforeSort']['y']) ** 2 > 144:
+                            raise SystemExit('Pinned rail geometry changed beyond tolerance')
+                        if geometry['afterCard'] and geometry['afterCard']['y'] >= geometry['beforeCard']['y'] - 24:
+                            raise SystemExit('No verified upward wallpaper movement')
                 destination = out / group / f'{label}{extension}'
                 copies.append((source, destination))
                 evidence.append({'method': method, 'label': label, 'exportedFileName': source.name,
@@ -114,8 +125,11 @@ def export_evidence(out, groups):
         destination.mkdir(parents=True, exist_ok=True)
         for source, target in copies:
             shutil.copy2(source, target)  # Byte-for-byte copies; no crop, recolor or reconstruction.
+        source = ('real XCTest simulator attachments; offline synthetic SFW fixture'
+                  if group in ('feed-random', 'feed-return')
+                  else 'real XCTest attachments; public SFW; no API key or sensitive image')
         index = {'group': group, 'commit': os.environ.get('GITHUB_SHA'), 'runID': os.environ.get('GITHUB_RUN_ID'),
-                 'source': 'real XCTest attachments; public SFW; no API key or sensitive image',
+                 'source': source,
                  'uiAssertions': 'passed', 'visualApproval': 'NOT AUTOMATED: inspect full-screen status/header continuity',
                  'attachments': evidence}
         (destination / 'evidence-index.json').write_text(json.dumps(index, indent=2) + '\n')
