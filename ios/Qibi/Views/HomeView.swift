@@ -4,7 +4,7 @@ import SwiftUI
 /// intentionally retained so an update never loses the user's authorized choices.
 @MainActor
 struct HomeView: View {
-    @StateObject private var feed = FeedStore()
+    @ObservedObject var feed: FeedStore
     @EnvironmentObject private var access: AccessStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var horizontalSlide: CGFloat = 0
@@ -15,11 +15,12 @@ struct HomeView: View {
     @AppStorage("discover.purity") private var purityRaw = PurityFilter.sfw.rawValue
     @AppStorage("home.topRange") private var range: TopRange = .oneWeek
     @AppStorage("home.showsPurity") private var showsPurity = true
-    @State private var activeRequestID: String?
     @State private var imageRetryEpoch = 0
     @State private var showsFilters = false
     @State private var showsAccessSettings = false
     private let sortOptions = FeedKind.allCases
+
+    init(feed: FeedStore) { self.feed = feed }
 
     private var preferredFilters: SearchFilters {
         SearchFilters(category: WallpaperCategory(rawValue: categoryRaw) ?? .all,
@@ -39,9 +40,16 @@ struct HomeView: View {
          filters.ratio.rawValue, filters.purity.rawValue, range.rawValue,
          access.revision.uuidString].joined(separator: "\u{001F}")
     }
+    private var request: FeedStore.Request {
+        let value = filters
+        return FeedStore.Request(query: "", kind: kind, filters: value,
+                                 access: value.purity.requiresSensitiveAccess ? access.snapshot : .publicOnly,
+                                 authorizationRevision: access.revision)
+    }
     private var visible: [Wallpaper] {
-        guard activeRequestID == requestID else { return [] }
-        return feed.wallpapers.filter { access.snapshot.canView($0) && filters.purity.includes($0.purity) }
+        let selection = request
+        guard feed.matches(selection) else { return [] }
+        return feed.wallpapers.filter { access.snapshot.canView($0) && selection.filters.purity.includes($0.purity) }
     }
 
     var body: some View {
@@ -87,7 +95,11 @@ struct HomeView: View {
             }
         }
         .environment(\.qibiImageRetryEpoch, imageRetryEpoch)
-        .task(id: requestID) { await refresh() }
+        .task(id: requestID) {
+            guard !Task.isCancelled else { return }
+            // The scene owns the feed. A tab transition must not cancel its initial load.
+            await Task { await load(forceReload: false) }.value
+        }
         .onAppear {
             #if DEBUG
             let args = ProcessInfo.processInfo.arguments
@@ -197,27 +209,28 @@ struct HomeView: View {
         // Home owns the ranking period; all home modes deliberately use descending order.
     }
 
-    private func refresh() async {
+    private func refresh() async { await load(forceReload: true) }
+
+    private func load(forceReload: Bool) async {
         guard !Task.isCancelled else { return }
-        let revision = access.revision
-        let value = filters
-        let policy = value.purity.requiresSensitiveAccess ? access.snapshot : .publicOnly
-        activeRequestID = requestID
-        await feed.reload(query: "", kind: kind, filters: value, access: policy)
-        if !Task.isCancelled && policy.hasAPIKey {
-            access.reportAuthorizationFailure(feed.apiError, for: revision)
-        }
+        let selection = request
+        if forceReload { await feed.reload(selection) }
+        else { await feed.loadIfNeeded(selection) }
+        reportLoadError(for: selection)
     }
 
     private func paginate() async {
         guard !Task.isCancelled else { return }
-        guard activeRequestID == requestID else { await refresh(); return }
-        let revision = access.revision
-        let restricted = filters.purity.requiresSensitiveAccess
+        let selection = request
+        guard feed.matches(selection) else { await load(forceReload: false); return }
         await feed.loadMore()
-        if !Task.isCancelled && restricted {
-            access.reportAuthorizationFailure(feed.apiError, for: revision)
-        }
+        reportLoadError(for: selection)
+    }
+
+    private func reportLoadError(for selection: FeedStore.Request) {
+        guard !Task.isCancelled, feed.matches(selection), selection.access.hasAPIKey,
+              let revision = selection.authorizationRevision else { return }
+        access.reportAuthorizationFailure(feed.apiError, for: revision)
     }
 }
 

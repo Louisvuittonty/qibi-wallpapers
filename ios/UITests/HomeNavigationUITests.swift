@@ -326,6 +326,64 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, query, "Deleting a history entry must not erase the draft")
     }
 
+    func testPublicRandomKeepsScrollingAcrossSeedDrift() throws {
+        let app = launch(preferences: ["-discover.sort": "random", "-home.showsPurity": "NO", "-appearance": "1"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-feed-continuity"])
+        let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        try ready(feed.buttons["wallpaper.qa0200"].firstMatch, "first random page")
+        attach("random-seed-drift-first", in: app)
+        try scrollToNewFixtureCard("qa0213", in: feed, reason: "second random page with changed seed")
+        attach("random-seed-drift-second", in: app)
+        try scrollToNewFixtureCard("qa0224", in: feed, reason: "third random page after two different seeds")
+        XCTAssertFalse(feed.staticTexts["服务器响应异常，请稍后重试。"].exists)
+        attach("random-seed-drift-third", in: app)
+    }
+
+    func testReturningFromSearchKeepsTheSameHomePageAndViewport() throws {
+        let app = launch(preferences: ["-discover.sort": "latest", "-home.showsPurity": "NO", "-appearance": "1"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-feed-continuity"])
+        let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        try ready(feed.buttons["wallpaper.qa0200"].firstMatch, "initial Home list")
+        let anchorID = "qa0213"
+        try scrollToNewFixtureCard(anchorID, in: feed, reason: "Home page two before opening search")
+        let anchor = feed.buttons["wallpaper.\(anchorID)"].firstMatch
+        let before = anchor.frame
+        attach("home-feed-before-search", in: app)
+
+        try tap(searchTab(in: app), "independent native search tab")
+        let entry = app.scrollViews["search.screen"].firstMatch
+        try tap(entry.buttons["search.suggestion.nature"].firstMatch, "submit popular nature search")
+        let results = app.scrollViews["collection.screen"].firstMatch
+        try ready(results.buttons["wallpaper.qa0500"].firstMatch, "first nature result page")
+        try scrollToNewFixtureCard("qa0513", in: results, reason: "browse into the second search result page")
+        attach("search-feed-browsed", in: app)
+
+        try tap(tab(0, in: app), "return directly from results to Home")
+        // A second page-one request would yield qa08xx instead, including on later pages.
+        // Never scroll here to make the assertion pass; the prior content must still be visible.
+        try ready(anchor, "the same Home page-two card without any new scroll or reload")
+        let after = anchor.frame
+        XCTAssertEqual(after.midY, before.midY, accuracy: 24)
+        XCTAssertEqual(after.midX, before.midX, accuracy: 4)
+        attach("home-feed-after-search", in: app)
+        attachJSON("home-feed-return-geometry", ["source": "offline-simulator-fixture", "id": anchorID,
+                                                "before": rect(before), "after": rect(after)])
+    }
+
+    private func scrollToNewFixtureCard(_ id: String, in scroll: XCUIElement, reason: String) throws {
+        try ready(scroll, "scroll container for \(reason)")
+        let target = scroll.buttons["wallpaper.\(id)"].firstMatch
+        for _ in 0..<5 {
+            if target.exists && target.isHittable { return }
+            if target.exists && target.frame.midY < scroll.frame.minY + 40 {
+                scroll.swipeDown(velocity: .slow)
+            } else {
+                scroll.swipeUp(velocity: .slow)
+            }
+        }
+        try ready(target, reason)
+    }
+
     func testSlowPreviewCanScrollToRelatedWithoutLoadingBarAndKeepsActionsAligned() throws {
         let app = launch(extraArguments: ["--qibi-test-presentation", "--qibi-test-hold-original"])
         let feed = app.scrollViews["home.wallpaperScroll"].firstMatch

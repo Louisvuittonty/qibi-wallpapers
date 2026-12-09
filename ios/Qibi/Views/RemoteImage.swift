@@ -9,6 +9,7 @@ struct RemoteImage: View {
     @Environment(\.qibiImageRetryEpoch) private var imageRetryEpoch
 
     @State private var image: UIImage?
+    @State private var loadedResource: String?
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var retry = 0
@@ -20,14 +21,19 @@ struct RemoteImage: View {
         self.contentMode = contentMode
     }
 
-    private var requestKey: String { "\(url.absoluteString)|\(maxPixel)|\(retry)" }
+    private var resourceKey: String { "\(url.absoluteString)|\(maxPixel)" }
+    private var requestKey: String { "\(resourceKey)|\(retry)" }
+    private var displayedImage: UIImage? {
+        if loadedResource == resourceKey, let image { return image }
+        return ImagePipeline.shared.cachedImage(for: url, maxPixel: maxPixel)
+    }
     private let accent = Color(red: 0.38, green: 0.72, blue: 0.60)
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 Color.secondary.opacity(0.10)
-                if let image {
+                if let image = displayedImage {
                     Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: contentMode)
@@ -65,22 +71,33 @@ struct RemoteImage: View {
         }
         .task(id: requestKey) { await load() }
         .onChange(of: imageRetryEpoch) { _, _ in
-            guard image == nil, !isLoading else { return }
+            guard displayedImage == nil, !isLoading else { return }
             retry += 1
         }
     }
 
     private func load() async {
+        guard !Task.isCancelled else { return }
+        let resource = resourceKey
+        if loadedResource == resource, image != nil { return }
         let token = UUID()
         activeRequest = token
-        image = nil
         errorMessage = nil
+        if let cached = displayedImage {
+            image = cached
+            loadedResource = resource
+            isLoading = false
+            return
+        }
+        image = nil
+        loadedResource = nil
         isLoading = true
         do {
             let result = try await ImagePipeline.shared.image(for: url, maxPixel: maxPixel)
             try Task.checkCancellation()
             guard activeRequest == token else { return }
             image = result
+            loadedResource = resource
             isLoading = false
         } catch {
             guard !Task.isCancelled, activeRequest == token else { return }

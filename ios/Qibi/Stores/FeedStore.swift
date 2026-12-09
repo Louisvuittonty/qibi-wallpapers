@@ -20,11 +20,29 @@ final class FeedStore: ObservableObject {
     private var nextPage = 1
     private var replacing = true
 
-    private struct Configuration {
+    struct Request: Equatable {
         let query: String
         let kind: FeedKind
         let filters: SearchFilters
         let access: APIAccess
+        let authorizationRevision: UUID?
+
+        init(query: String, kind: FeedKind, filters: SearchFilters,
+             access: APIAccess = .publicOnly, authorizationRevision: UUID? = nil) {
+            self.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.kind = kind
+            self.filters = filters
+            self.access = access
+            self.authorizationRevision = authorizationRevision
+        }
+
+        var acceptsPublicRandomSeedDrift: Bool {
+            kind == .random && !access.hasAPIKey && filters.purity == .sfw
+        }
+    }
+
+    private struct Configuration {
+        let request: Request
         var seed: String?
     }
 
@@ -36,12 +54,27 @@ final class FeedStore: ObservableObject {
         self.seedGenerator = seedGenerator
     }
 
+    func matches(_ request: Request) -> Bool { configuration?.request == request }
+
+    /// Re-entering Home is not a refresh. Preserve all accepted pages and their seed.
+    func loadIfNeeded(_ request: Request) async {
+        guard !Task.isCancelled else { return }
+        if !matches(request) {
+            await reload(request)
+        } else if pageRevision == 0 && errorMessage == nil {
+            // Recover a cancelled initial request, but don't retry a real failure on re-entry.
+            await loadMore()
+        }
+    }
+
     func reload(query: String, kind: FeedKind, filters: SearchFilters,
                 access: APIAccess = .publicOnly) async {
-        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selectionChanged = configuration.map {
-            $0.access != access || $0.filters != filters || $0.kind != kind || $0.query != normalizedQuery
-        } ?? false
+        await reload(Request(query: query, kind: kind, filters: filters, access: access))
+    }
+
+    func reload(_ request: Request) async {
+        guard !Task.isCancelled else { return }
+        let selectionChanged = configuration.map { $0.request != request } ?? false
         requestTask?.cancel()
         generation = UUID()
         if selectionChanged {
@@ -50,15 +83,21 @@ final class FeedStore: ObservableObject {
             wallpapers = []
             total = 0
         }
-        configuration = Configuration(query: normalizedQuery,
-                                      kind: kind, filters: filters, access: access,
-                                      seed: kind == .random ? seedGenerator() : nil)
+        configuration = Configuration(request: request,
+                                      seed: request.kind == .random ? seedGenerator() : nil)
         nextPage = 1
         pageRevision = 0
         replacing = true
         hasMore = true
         // Same-access/filter retries may keep the previous successful list until success.
         await fetchPage(generation: generation)
+    }
+
+    /// Home's scene-owned store outlives its tab; don't keep results across an old grant.
+    /// A new request for this revision may already have been installed by the view.
+    func discardStaleAuthorization(keeping revision: UUID) {
+        guard let configuration, configuration.request.authorizationRevision != revision else { return }
+        clearForAccessChange()
     }
 
     /// Allows a gate/key change to clear visible data immediately, even without a reload.
@@ -86,6 +125,7 @@ final class FeedStore: ObservableObject {
 
     private func fetchPage(generation token: UUID) async {
         guard let config = configuration else { return }
+        let request = config.request
         let page = nextPage
         let shouldReplace = replacing
         isLoading = true
@@ -94,13 +134,13 @@ final class FeedStore: ObservableObject {
         let api = api
         let task = Task<SearchPage, Error> {
             try Task.checkCancellation()
-            if config.filters.purity.requiresSensitiveAccess {
-                guard config.access.hasAPIKey else { throw WallhavenAPIError.missingAPIKey }
-                guard config.access.canAccessSensitive else { throw WallhavenAPIError.sensitiveAccessDisabled }
+            if request.filters.purity.requiresSensitiveAccess {
+                guard request.access.hasAPIKey else { throw WallhavenAPIError.missingAPIKey }
+                guard request.access.canAccessSensitive else { throw WallhavenAPIError.sensitiveAccessDisabled }
             }
-            let result = try await api.search(query: config.query, kind: config.kind,
-                                              filters: config.filters, page: page, seed: config.seed,
-                                              access: config.access)
+            let result = try await api.search(query: request.query, kind: request.kind,
+                                              filters: request.filters, page: page, seed: config.seed,
+                                              access: request.access)
             try Task.checkCancellation()
             return result
         }
@@ -122,16 +162,18 @@ final class FeedStore: ObservableObject {
             guard token == generation else { return }
             guard response.meta.currentPage == page else { throw WallhavenAPIError.invalidResponse }
             guard response.data.allSatisfy({
-                config.filters.purity.includes($0.purity) && config.access.canView($0)
+                request.filters.purity.includes($0.purity) && request.access.canView($0)
             }) else { throw WallhavenAPIError.unsafeContent }
-            if config.kind == .random, let receivedSeed = response.meta.seed {
+            if request.kind == .random, let receivedSeed = response.meta.seed {
                 guard Wallpaper.isValidID(receivedSeed),
-                      shouldReplace || receivedSeed == config.seed else {
+                      shouldReplace || receivedSeed == config.seed || request.acceptsPublicRandomSeedDrift else {
                     throw WallhavenAPIError.invalidResponse
                 }
-                configuration?.seed = receivedSeed
+                // Public SFW responses can advertise a new seed on each page, even
+                // with identical parameters. Keep the first seed and append valid rows.
+                // Authenticated pages still require the established seed to match.
+                if shouldReplace { configuration?.seed = receivedSeed }
             }
-            // The first request already contains a seed, so even an omitted response seed is stable.
             var combined = shouldReplace ? [] : wallpapers
             var ids = Set(combined.map(\.id))
             for wallpaper in response.data where ids.insert(wallpaper.id).inserted {

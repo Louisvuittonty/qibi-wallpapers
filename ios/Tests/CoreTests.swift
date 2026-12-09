@@ -239,6 +239,115 @@ final class CoreTests: XCTestCase {
     }
 
     @MainActor
+    func testPublicRandomHandlesValidSeedDriftAndDuplicateOnlyPage() async throws {
+        let first = try makePage(["aaaaaa", "bbbbbb"], current: 1, last: 4, seed: "4q4gGg")
+        let drift = try makePage(["bbbbbb", "cccccc"], current: 2, last: 4, seed: "mzSqve")
+        let duplicates = try makePage(["cccccc", "aaaaaa"], current: 3, last: 4, seed: "BA1DhE")
+        let last = try makePage(["dddddd", "aaaaaa"], current: 4, last: 4, seed: "gI6Gyl")
+        let api = QueueAPI([.success(first), .success(drift), .success(duplicates), .success(last)])
+        let store = FeedStore(api: api, seedGenerator: { "A1B2C3" })
+        await store.reload(query: "", kind: .random, filters: SearchFilters())
+        await store.loadMore()
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "bbbbbb", "cccccc"])
+        XCTAssertNil(store.apiError)
+        await store.loadMore()
+        XCTAssertEqual(store.pageRevision, 3)
+        XCTAssertTrue(store.hasMore)
+        await store.loadMore()
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "bbbbbb", "cccccc", "dddddd"])
+        XCTAssertEqual(store.pageRevision, 4)
+        XCTAssertFalse(store.hasMore)
+        XCTAssertNil(store.errorMessage)
+        let calls = await api.recordedCalls()
+        XCTAssertEqual(calls.map(\.page), [1, 2, 3, 4])
+        XCTAssertEqual(calls.map(\.seed), ["A1B2C3", "4q4gGg", "4q4gGg", "4q4gGg"])
+    }
+
+    @MainActor
+    func testPublicRandomStillRejectsWrongPageMalformedSeedAndUnsafeRows() async throws {
+        let first = try makePage(["aaaaaa"], current: 1, last: 2) // omitted server seed
+        let wrongPage = try makePage(["bbbbbb"], current: 1, last: 2, seed: "new001")
+        let second = try makePage(["cccccc"], current: 2, last: 2, seed: "new002")
+        let invalidSeed = SearchPage(data: second.data,
+                                     meta: PageMeta(currentPage: 2, lastPage: 2, total: 3, seed: "bad"))
+        var forbiddenWallpaper = wallpaperObject(id: "bbbbbb")
+        forbiddenWallpaper["purity"] = "sketchy"
+        let unsafe = try JSONDecoder().decode(SearchPage.self,
+            from: searchJSON([forbiddenWallpaper], current: 2, last: 2, seed: "new001"))
+        let api = QueueAPI([.success(first), .success(wrongPage), .success(invalidSeed), .success(unsafe), .success(second)])
+        let store = FeedStore(api: api, seedGenerator: { "init01" })
+        await store.reload(query: "", kind: .random, filters: SearchFilters())
+        for error in [WallhavenAPIError.invalidResponse, .invalidResponse, .unsafeContent] {
+            await store.loadMore()
+            XCTAssertEqual(store.apiError, error)
+            XCTAssertEqual(store.pageRevision, 1)
+            XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa"])
+            XCTAssertTrue(store.hasMore)
+        }
+        await store.loadMore()
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "cccccc"])
+        XCTAssertNil(store.apiError)
+        let calls = await api.recordedCalls()
+        XCTAssertEqual(calls.map(\.page), [1, 2, 2, 2, 2])
+        XCTAssertTrue(calls.allSatisfy { $0.seed == "init01" })
+    }
+
+    @MainActor
+    func testHomeResumeRetainsAcceptedPagesAndExplicitRefreshStillWorks() async throws {
+        let first = try makePage(["aaaaaa"], current: 1, last: 3, seed: "seed01")
+        let second = try makePage(["bbbbbb"], current: 2, last: 3, seed: "seed02")
+        let third = try makePage(["cccccc"], current: 3, last: 3, seed: "seed03")
+        let refresh = try makePage(["dddddd"], current: 1, last: 1, seed: "seed04")
+        let api = QueueAPI([.success(first), .success(second), .success(third), .success(refresh)])
+        let store = FeedStore(api: api, seedGenerator: { "init01" })
+        let selection = FeedStore.Request(query: "", kind: .random, filters: SearchFilters(), authorizationRevision: UUID())
+        await store.loadIfNeeded(selection)
+        await store.loadMore()
+        await store.loadIfNeeded(selection) // returning from another tab
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "bbbbbb"])
+        XCTAssertEqual(store.pageRevision, 2)
+        await store.loadMore()
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa", "bbbbbb", "cccccc"])
+        await store.loadIfNeeded(selection)
+        XCTAssertFalse(store.hasMore)
+        let beforeRefresh = await api.recordedCalls()
+        XCTAssertEqual(beforeRefresh.map(\.page), [1, 2, 3])
+        XCTAssertEqual(beforeRefresh.map(\.seed), ["init01", "seed01", "seed01"])
+        await store.reload(selection) // user gesture, not tab visibility
+        XCTAssertEqual(store.wallpapers.map(\.id), ["dddddd"])
+        let afterRefresh = await api.recordedCalls()
+        XCTAssertEqual(afterRefresh.map(\.page), [1, 2, 3, 1])
+    }
+
+    @MainActor
+    func testHomeResumeKeepsErrorsForManualRetryAndDiscardsPriorAuthorization() async throws {
+        let initial = try makePage(["aaaaaa"], current: 1, last: 1)
+        let afterGrantChange = try makePage(["bbbbbb"], current: 1, last: 1)
+        let api = QueueAPI([.failure(WallhavenAPIError.offline), .success(initial), .success(afterGrantChange)])
+        let store = FeedStore(api: api)
+        let firstRevision = UUID(), newRevision = UUID()
+        let first = FeedStore.Request(query: "", kind: .latest, filters: SearchFilters(), authorizationRevision: firstRevision)
+        let next = FeedStore.Request(query: "", kind: .latest, filters: SearchFilters(), authorizationRevision: newRevision)
+        await store.loadIfNeeded(first)
+        await store.loadIfNeeded(first)
+        let failedCalls = await api.recordedCalls()
+        XCTAssertEqual(failedCalls.count, 1)
+        XCTAssertEqual(store.apiError, .offline)
+        await store.loadMore()
+        store.discardStaleAuthorization(keeping: firstRevision)
+        XCTAssertTrue(store.matches(first))
+        XCTAssertEqual(store.wallpapers.map(\.id), ["aaaaaa"])
+        XCTAssertFalse(store.matches(next))
+        store.discardStaleAuthorization(keeping: newRevision)
+        XCTAssertFalse(store.matches(first))
+        XCTAssertTrue(store.wallpapers.isEmpty)
+        await store.loadIfNeeded(next)
+        store.discardStaleAuthorization(keeping: newRevision)
+        XCTAssertTrue(store.matches(next))
+        XCTAssertEqual(store.wallpapers.map(\.id), ["bbbbbb"])
+    }
+
+    @MainActor
     func testFeedDuplicateOnlyPageAdvancesRevisionAndCanLoadThirdPage() async throws {
         let first = try makePage(["aaaaaa", "bbbbbb"], current: 1, last: 3)
         let duplicateOnly = try makePage(["bbbbbb", "aaaaaa", "bbbbbb"], current: 2, last: 3)

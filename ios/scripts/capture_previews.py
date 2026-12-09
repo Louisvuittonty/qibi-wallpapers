@@ -16,6 +16,12 @@ import hashlib
 import struct
 
 EVIDENCE = {
+    'feed-random': {'testPublicRandomKeepsScrollingAcrossSeedDrift': (
+        'random-seed-drift-first', 'random-seed-drift-second', 'random-seed-drift-third',
+    )},
+    'feed-return': {'testReturningFromSearchKeepsTheSameHomePageAndViewport': (
+        'home-feed-before-search', 'search-feed-browsed', 'home-feed-after-search', 'home-feed-return-geometry',
+    )},
     'home-startup': {'testHomeSortingSurvivesRepeatedColdLaunchAndForeground': (
         'home-sort-cold-1', 'home-sort-cold-2', 'home-sort-cold-3', 'home-sort-foreground',
     )},

@@ -8,28 +8,37 @@ actor ImagePipeline {
     static let shared = ImagePipeline()
     static let maximumDownloadBytes: Int64 = 50 * 1024 * 1024
 
-    private let cache = NSCache<NSString, UIImage>()
+    private nonisolated let cache = PreviewCache()
 
-    private init() {
-        cache.totalCostLimit = 72 * 1024 * 1024
-        cache.countLimit = 100
+    private init() { }
+
+    private nonisolated static func cacheRequest(_ url: URL, maxPixel: CGFloat) -> (Int, NSString) {
+        let requested = maxPixel.isFinite ? maxPixel : 900
+        let pixels = Int(min(max(requested, 128), 4096).rounded(.up))
+        return (pixels, "\(pixels)|\(url.absoluteString)" as NSString)
+    }
+
+    /// Thread-safe RAM lookup: already-decoded pictures need no placeholder while a view remounts.
+    nonisolated func cachedImage(for url: URL, maxPixel: CGFloat) -> UIImage? {
+        cache.image(for: Self.cacheRequest(url, maxPixel: maxPixel).1)
     }
 
     func image(for url: URL, maxPixel: CGFloat = 900) async throws -> UIImage {
         try Task.checkCancellation()
+        let (pixels, key) = Self.cacheRequest(url, maxPixel: maxPixel)
+        if let image = cache.image(for: key) { return image }
         #if DEBUG && targetEnvironment(simulator)
         if PresentationFixture.enabled, url.host == PresentationFixture.host {
             if PresentationFixture.holdsOriginal, url.path.hasPrefix("/original/") {
                 // Long enough to swipe, inspect and return while it is still loading.
                 try await Task.sleep(for: .seconds(300))
             }
-            return await PresentationFixture.image(for: url)
+            let image = await PresentationFixture.image(for: url)
+            try Task.checkCancellation()
+            cache.insert(image, for: key)
+            return image
         }
         #endif
-        let requested = maxPixel.isFinite ? maxPixel : 900
-        let pixels = Int(min(max(requested, 128), 4096).rounded(.up))
-        let key = "\(pixels)|\(url.absoluteString)" as NSString
-        if let image = cache.object(forKey: key) { return image }
 
         let file = try await Self.downloadOriginal(from: url)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -49,7 +58,7 @@ actor ImagePipeline {
         }
         try Task.checkCancellation()
         let image = UIImage(cgImage: bitmap)
-        cache.setObject(image, forKey: key, cost: bitmap.bytesPerRow * bitmap.height)
+        cache.insert(image, for: key)
         return image
     }
 
@@ -68,6 +77,24 @@ actor ImagePipeline {
         url.scheme?.lowercased() == "https"
             && !(url.host ?? "").isEmpty
             && url.user == nil && url.password == nil
+    }
+}
+
+/// NSCache supports concurrent lookup and insert. No code outside this wrapper
+/// changes its limits or mutates a cached, immutable UIImage.
+private final class PreviewCache: @unchecked Sendable {
+    private let storage = NSCache<NSString, UIImage>()
+
+    init() {
+        storage.totalCostLimit = 72 * 1024 * 1024
+        storage.countLimit = 100
+    }
+
+    func image(for key: NSString) -> UIImage? { storage.object(forKey: key) }
+
+    func insert(_ image: UIImage, for key: NSString) {
+        guard let bitmap = image.cgImage else { return }
+        storage.setObject(image, forKey: key, cost: bitmap.bytesPerRow * bitmap.height)
     }
 }
 

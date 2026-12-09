@@ -40,6 +40,7 @@ struct QibiApp: App {
     }
 }
 
+@MainActor
 private struct RootView: View {
     private enum NativeSelection: Hashable {
         case root(QibiRootTab)
@@ -49,6 +50,9 @@ private struct RootView: View {
     @EnvironmentObject private var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
     @Environment(\.scenePhase) private var scenePhase
+    // The native search tab can suspend or rebuild the Home view hierarchy.
+    // Keep its loaded feed at the scene root, separate from search results.
+    @StateObject private var homeFeed = FeedStore()
     @State private var selectedTab: QibiRootTab
     @State private var storageError: String?
     @State private var showsStorageError = false
@@ -75,7 +79,8 @@ private struct RootView: View {
 
     var body: some View {
         tabs
-            .onChange(of: access.revision) { _, _ in
+            .onChange(of: access.revision) { _, revision in
+                homeFeed.discardStaleAuthorization(keeping: revision)
                 searchPath.removeAll()
                 nativeSearchPresented = false
             }
@@ -215,7 +220,7 @@ private struct RootView: View {
 
     @ViewBuilder private func rootPage(for tab: QibiRootTab) -> some View {
         switch tab {
-        case .home: HomeView()
+        case .home: HomeView(feed: homeFeed)
         case .discover: ThemedDiscoverView()
         case .favorites: FavoritesView()
         case .settings: SettingsView()

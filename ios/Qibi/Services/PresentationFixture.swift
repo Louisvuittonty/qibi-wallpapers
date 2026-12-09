@@ -7,7 +7,38 @@ import UIKit
 enum PresentationFixture {
     static let enabled = ProcessInfo.processInfo.arguments.contains("--qibi-test-presentation")
     static let holdsOriginal = ProcessInfo.processInfo.arguments.contains("--qibi-test-hold-original")
+    static let exercisesFeedContinuity = ProcessInfo.processInfo.arguments.contains("--qibi-test-feed-continuity")
     static let host = "qibi-ui-fixture.invalid"
+    private static let homeStarts = HomeStarts()
+
+    /// Distinct results make an accidental page-one fetch observable in the real UI.
+    private final class HomeStarts: @unchecked Sendable {
+        private var count: [String: Int] = [:]
+        private let lock = NSLock()
+
+        func datasetIndex(sorting: String, page: Int) -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            if page == 1 { count[sorting, default: 0] += 1 }
+            return (count[sorting] ?? 0) > 1 ? 800 : 200
+        }
+    }
+
+    static func continuityPage(query: String, sorting: String, page: Int) -> ([Wallpaper], [String: Any]) {
+        let isHome = query.isEmpty
+        let base = isHome ? homeStarts.datasetIndex(sorting: sorting, page: page) : 500
+        let pageSize = 12
+        let offset = base + max(0, min(3, page - 1)) * pageSize
+        var rows = (offset..<(offset + pageSize)).map(wallpaper)
+        var meta: [String: Any] = ["current_page": page, "last_page": 4, "per_page": pageSize,
+                                   "total": pageSize * 4]
+        if isHome, sorting == "random" {
+            // Replay Wallhaven's HTTP 200 with a different valid seed on every page.
+            meta["seed"] = String(format: "sd%04d", page)
+            if page == 2 { rows[0] = wallpaper(base) } // one duplicate from page one
+        }
+        return (rows, meta)
+    }
 
     static func wallpaper(_ index: Int) -> Wallpaper {
         let id = String(format: "qa%04d", index)
@@ -54,13 +85,19 @@ final class PresentationFixtureProtocol: URLProtocol {
             if url.path == "/api/v1/search" {
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 let page = Int(items.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
-                let base = items.first(where: { $0.name == "q" })?.value?.hasPrefix("like:") == true ? 100 : 0
-                let offset = base + max(0, min(2, page - 1)) * 24
-                let wallpapers = (offset..<(offset + 24)).map(PresentationFixture.wallpaper)
-                let list = try JSONSerialization.jsonObject(with: encoder.encode(wallpapers))
-                data = try JSONSerialization.data(withJSONObject: [
-                    "data": list, "meta": ["current_page": page, "last_page": 2, "per_page": 24, "total": 48],
-                ])
+                let query = items.first(where: { $0.name == "q" })?.value ?? ""
+                let sorting = items.first(where: { $0.name == "sorting" })?.value ?? ""
+                let payload: ([Wallpaper], [String: Any])
+                if PresentationFixture.exercisesFeedContinuity && !query.hasPrefix("like:") {
+                    payload = PresentationFixture.continuityPage(query: query, sorting: sorting, page: page)
+                } else {
+                    let base = query.hasPrefix("like:") ? 100 : 0
+                    let offset = base + max(0, min(2, page - 1)) * 24
+                    payload = ((offset..<(offset + 24)).map(PresentationFixture.wallpaper),
+                               ["current_page": page, "last_page": 2, "per_page": 24, "total": 48])
+                }
+                let list = try JSONSerialization.jsonObject(with: encoder.encode(payload.0))
+                data = try JSONSerialization.data(withJSONObject: ["data": list, "meta": payload.1])
             } else {
                 let index = Int(url.lastPathComponent.dropFirst(2)) ?? 0
                 data = try encoder.encode(["data": PresentationFixture.wallpaper(index)])
