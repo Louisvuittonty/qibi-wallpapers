@@ -389,8 +389,13 @@ final class HomeNavigationUITests: XCTestCase {
     }
 
     func testHomeSortDragsStartingOnCardsNeverOpenDetail() throws {
-        let app = launch(preferences: ["-discover.sort": "latest", "-home.showsPurity": "NO", "-appearance": "1"],
+        // The NSArgumentDomain overrides AppStorage writes. Do not force a
+        // mutable sort with a -discover.sort launch argument in this test.
+        let app = launch(preferences: ["-home.showsPurity": "NO", "-appearance": "1"],
                          extraArguments: ["--qibi-test-presentation"])
+        let latest = sort("latest", in: app)
+        try ready(latest, "initial sorting control")
+        if !latest.isSelected { try tap(latest, "set Latest through the rail") }
         let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
         let leading = feed.buttons["wallpaper.qa0000"].firstMatch
         let trailing = feed.buttons["wallpaper.qa0001"].firstMatch
