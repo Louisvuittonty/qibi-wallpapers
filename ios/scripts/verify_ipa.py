@@ -122,7 +122,7 @@ if __name__ == "__main__":
         expected = args.build
         if expected is None:
             project = Path(__file__).resolve().parents[1] / "Qibi.xcodeproj/project.pbxproj"
-            builds = set(re.findall(r'CURRENT_PROJECT_VERSION\s*=\s*"?([0-9]+)"?\s*;', project.read_text()))
+            builds = set(re.findall(r'\bCURRENT_PROJECT_VERSION"?\s*=\s*"?([0-9]+)"?\s*;', project.read_text()))
             require(len(builds) == 1, "Could not determine the project build number; pass --build")
             expected = builds.pop()
         verify(args.ipa, expected)

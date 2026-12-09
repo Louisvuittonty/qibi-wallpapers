@@ -296,13 +296,12 @@ final class HomeNavigationUITests: XCTestCase {
         let app = launch()
         try tap(searchTab(in: app), "native bottom search tab")
         let query = "nature"
-        let field = app.searchFields["search.field"].firstMatch
+        let field = id("search.field", in: app)
         try ready(field, "native search field")
         XCTAssertGreaterThan(field.frame.midY, app.frame.midY, "Search entry belongs to the bottom bar")
-        // Bind the window that actually owns this field BEFORE the keyboard appears.
-        // A process-wide descendant query after Return also walks the keyboard windows.
-        let window = try XCTUnwrap(app.windows.containing(.searchField, identifier: "search.field")
-            .allElementsBoundByAccessibilityElement.first, "Missing native search content window")
+        // The input is now absent from results; don't predicate their window on it.
+        let window = app.windows.element(boundBy: 0)
+        try visible(window, "main content window")
         let entry = window.scrollViews["search.screen"].firstMatch
         try ready(entry.buttons["search.suggestion.\(query)"].firstMatch, "popular search before editing")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "Selecting the search tab must not open the keyboard")
@@ -341,9 +340,12 @@ final class HomeNavigationUITests: XCTestCase {
                          extraArguments: ["--qibi-test-presentation"])
         try tap(searchTab(in: app), "native search")
         let entry = app.scrollViews["search.screen"].firstMatch
-        let field = app.searchFields["search.field"].firstMatch
+        let field = id("search.field", in: app)
         try ready(field, "native input")
-        let window = try XCTUnwrap(app.windows.containing(.searchField, identifier: "search.field").firstMatch)
+        let window = app.windows.element(boundBy: 0)
+        try visible(window, "main content window")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "Opening Search must not focus the field")
+        attach("search-header-entry", in: app)
         let back = window.buttons["collection.back"].firstMatch
         let title = window.staticTexts["collection.title"].firstMatch
         let fold = window.buttons["collection.togglePurity"].firstMatch
