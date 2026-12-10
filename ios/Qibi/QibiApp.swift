@@ -118,9 +118,8 @@ private struct RootView: View {
     @available(iOS 26.0, *)
     private var nativeTabs: some View {
         // The tab/navigation hosts must not change identity when a result opens
-        // or finishes popping. The landing navigation item owns its searchable
-        // provider; result destinations do not. UIKit can then restore the same
-        // input on pop instead of reinstalling a provider on a new root TabView.
+        // or finishes popping. Only the landing content may attach/remove its
+        // search provider; never swap the root TabView or NavigationStack.
         nativeTabHost
             .tabViewSearchActivation(.automatic)
     }
@@ -188,8 +187,8 @@ private struct RootView: View {
     private var searchNavigationPath: Binding<[UUID]> {
         Binding(get: { searchNavigation.path }, set: { path in
             // A path mutation may precede the end of UIKit's interactive pop.
-            // Keep the result/feed alive until completion; neither the tab host
-            // nor the landing's native search provider is conditional on it.
+            // Keep the result/feed alive until completion. The retained result,
+            // not an early empty path, controls the landing's search provider.
             searchNavigation.acceptPath(path)
         })
     }
@@ -237,9 +236,16 @@ private struct RootView: View {
 
     @ViewBuilder private func searchLanding(usesNativeDock: Bool) -> some View {
         if #available(iOS 26.0, *), usesNativeDock {
-            searchLandingContent(usesNativeDock: true)
-                .searchable(text: nativeSearchDraft, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
-                .onSubmit(of: .search) { submitSearch(searchDraft) }
+            // A searchable root page still integrates with the result's search
+            // tab on iOS 26. Remove only this landing configuration while a
+            // result is retained, keeping both enclosing hosts unchanged.
+            if searchResult == nil {
+                searchLandingContent(usesNativeDock: true)
+                    .searchable(text: nativeSearchDraft, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
+                    .onSubmit(of: .search) { submitSearch(searchDraft) }
+            } else {
+                searchLandingContent(usesNativeDock: true)
+            }
         } else {
             searchLandingContent(usesNativeDock: false)
         }
@@ -289,8 +295,8 @@ private struct RootView: View {
             return
         }
         // Leave the coordinator's completion callback before invalidating the
-        // retained result/feed. The landing's provider stays installed throughout
-        // the pop; no root TabView or searchable branch is replaced here.
+        // retained result/feed and rearming only the landing search configuration.
+        // Neither the root TabView nor the NavigationStack is replaced here.
         DispatchQueue.main.async {
             guard searchResult?.id == id else { return }
             nativeSearchPresented = false
