@@ -56,23 +56,6 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
             connectWhenReady()
         }
 
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            keepResultNavigationBarHidden()
-        }
-
-        private func keepResultNavigationBarHidden() {
-            // Ending native search can re-expose a blank system navigation bar
-            // after SwiftUI applied the result's .toolbar(.hidden). Enforce that
-            // existing contract only for this visible, active result, and only
-            // outside a UIKit transition. Never mutate a bar during edge-pop.
-            guard isActive, isViewLoaded, view.window != nil,
-                  let nav = navigationController, nav.transitionCoordinator == nil,
-                  let owner = stackOwner(in: nav), nav.topViewController === owner,
-                  !nav.isNavigationBarHidden else { return }
-            nav.setNavigationBarHidden(true, animated: false)
-        }
-
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
             guard let nav = navigationController ?? navigation,
@@ -124,7 +107,6 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
 
         func connectWhenReady() {
             guard isActive else { disconnect(); return }
-            keepResultNavigationBarHidden()
             connect()
             guard recognizer == nil, !scheduled else { return }
             scheduled = true

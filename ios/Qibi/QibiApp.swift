@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -66,6 +67,8 @@ private struct RootView: View {
     @State private var showsSearch: Bool
     @State private var searchDraft = ""
     @State private var nativeSearchPresented = false
+    @State private var nativeSearchKeyboardVisible = false
+    @State private var pendingNativeSearch: String?
     @StateObject private var searchNavigation = SearchResultNavigation()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -92,6 +95,7 @@ private struct RootView: View {
             .onChange(of: access.revision) { _, revision in
                 homeFeed.discardStaleAuthorization(keeping: revision)
                 if searchResult?.authorizationRevision != revision { discardSearchResult() }
+                pendingNativeSearch = nil
                 nativeSearchPresented = false
             }
             .task { await access.restoreSavedAccessIfNeeded() }
@@ -158,14 +162,14 @@ private struct RootView: View {
         Binding(get: { searchDraft }, set: { value in
             // UIKit can write a final empty value while tearing down the search
             // controller. Never replace the committed query during that phase.
-            guard showsSearch, searchResult == nil else { return }
+            guard showsSearch, searchResult == nil, pendingNativeSearch == nil else { return }
             searchDraft = value
         })
     }
 
     private var nativeSearchPresentation: Binding<Bool> {
         Binding(get: { nativeSearchPresented }, set: { value in
-            guard showsSearch, searchResult == nil else { return }
+            guard showsSearch, searchResult == nil, !value || pendingNativeSearch == nil else { return }
             nativeSearchPresented = value
         })
     }
@@ -242,7 +246,16 @@ private struct RootView: View {
             if searchResult == nil {
                 searchLandingContent(usesNativeDock: true)
                     .searchable(text: nativeSearchDraft, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
-                    .onSubmit(of: .search) { submitSearch(searchDraft) }
+                    .onSubmit(of: .search) { endNativeSearchThenSubmit(searchDraft) }
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                        if showsSearch { nativeSearchKeyboardVisible = true }
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+                        nativeSearchKeyboardVisible = false
+                    }
+                    .onChange(of: nativeSearchSubmissionReady) { _, ready in
+                        if ready { commitPendingNativeSearch() }
+                    }
             } else {
                 searchLandingContent(usesNativeDock: true)
             }
@@ -258,16 +271,42 @@ private struct RootView: View {
                             submit: submitSearch, close: leaveSearch)
     }
 
+    private var nativeSearchSubmissionReady: Bool {
+        pendingNativeSearch != nil && !nativeSearchPresented && !nativeSearchKeyboardVisible
+    }
+
+    private func endNativeSearchThenSubmit(_ value: String) {
+        let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard showsSearch, searchResult == nil, pendingNativeSearch == nil, !query.isEmpty else { return }
+        // Keep landing and its provider installed while the system dismisses search.
+        // Pushing in that same update can leave the navigation bar revealed by
+        // dismissal on the result. Own the submitted word independently of the
+        // field and wait for the keyboard to finish (if present) and a view update.
+        pendingNativeSearch = query
+        nativeSearchPresented = false
+    }
+
+    private func commitPendingNativeSearch() {
+        guard showsSearch, searchResult == nil, nativeSearchSubmissionReady,
+              let query = pendingNativeSearch else { return }
+        pendingNativeSearch = nil
+        showSearchResults(query)
+    }
+
     private func submitSearch(_ value: String) {
         let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard showsSearch, !query.isEmpty else { return }
+        guard showsSearch, searchResult == nil, pendingNativeSearch == nil, !query.isEmpty else { return }
+        if nativeSearchPresented || nativeSearchKeyboardVisible {
+            endNativeSearchThenSubmit(query)
+        } else {
+            showSearchResults(query)
+        }
+    }
+
+    private func showSearchResults(_ query: String) {
         if let updated = WallpaperSearchHistory.record(query, in: searchHistory) { searchHistory = updated }
         searchDraft = query
-        if searchResult?.query != query || searchResult?.authorizationRevision != access.revision {
-            discardSearchResult()
-            searchNavigation.show(CollectionBrowsingSession(query: query, authorizationRevision: access.revision))
-        }
-        nativeSearchPresented = false
+        searchNavigation.show(CollectionBrowsingSession(query: query, authorizationRevision: access.revision))
     }
 
     private func closeSearchResults() {
@@ -313,6 +352,8 @@ private struct RootView: View {
         if showsSearch {
             // Changing roots is not the search screen's explicit back action.
             showsSearch = false
+            pendingNativeSearch = nil
+            nativeSearchKeyboardVisible = false
             nativeSearchPresented = false
             searchResult?.suspend()
         }
