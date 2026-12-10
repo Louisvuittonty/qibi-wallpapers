@@ -10,9 +10,13 @@ enum PresentationFixture {
     static let exercisesFeedContinuity = ProcessInfo.processInfo.arguments.contains("--qibi-test-feed-continuity")
     static let exercisesHomePager = ProcessInfo.processInfo.arguments.contains("--qibi-test-home-pager")
     static let exercisesSearchReturn = ProcessInfo.processInfo.arguments.contains("--qibi-test-search-return")
+    static let exercisesRelatedScope = ProcessInfo.processInfo.arguments.contains("--qibi-test-related-scope")
     static let exercisesHomeMotion = ProcessInfo.processInfo.arguments.contains("--qibi-test-home-motion")
     static let host = "qibi-ui-fixture.invalid"
     static let authorizedPreview = enabled && ProcessInfo.processInfo.arguments.contains("--qibi-test-authorized-preview")
+    static var authorizedRelatedPreview: Bool {
+        enabled && exercisesRelatedScope && ProcessInfo.processInfo.arguments.contains("--qibi-test-authorized-preview")
+    }
     // Sentinel for the offline URLProtocol only; this is not a Wallhaven credential.
     static let testCredential = "OfflinePreviewFixtureNotARealKey"
     private static let homeStarts = HomeStarts()
@@ -189,7 +193,19 @@ final class PresentationFixtureProtocol: URLProtocol {
                 let query = items.first(where: { $0.name == "q" })?.value ?? ""
                 let sorting = items.first(where: { $0.name == "sorting" })?.value ?? ""
                 let payload: ([Wallpaper], [String: Any])
-                if authorizedFixture && header != nil && query.isEmpty && sorting == "random" {
+                if PresentationFixture.authorizedRelatedPreview && header == PresentationFixture.testCredential
+                    && query.hasPrefix("like:") {
+                    let mask = items.first(where: { $0.name == "purity" })?.value ?? ""
+                    let sorting = items.first(where: { $0.name == "sorting" })?.value ?? ""
+                    guard query == "like:qa8001", mask == "111", sorting == "favorites", page <= 2 else {
+                        throw URLError(.badServerResponse)
+                    }
+                    let rows = page == 1
+                        ? [PresentationFixture.wallpaper(0), PresentationFixture.wallpaper(8001),
+                           PresentationFixture.wallpaper(8002)]
+                        : [PresentationFixture.wallpaper(8003), PresentationFixture.wallpaper(2)]
+                    payload = (rows, ["current_page": page, "last_page": 2, "per_page": 3, "total": 5])
+                } else if authorizedFixture && header != nil && query.isEmpty && sorting == "random" {
                     let mask = items.first(where: { $0.name == "purity" })?.value ?? ""
                     let seed = items.first(where: { $0.name == "seed" })?.value
                     payload = try PresentationFixture.authorizedRandomPage(mask: mask, page: page, seed: seed)

@@ -28,6 +28,11 @@ EVIDENCE = {
         'search-header-home', 'search-header-entry', 'search-header-suggested',
         'search-header-typing', 'search-header-manual', 'search-header-entry-return',
     )},
+    'related-scope': {'testAuthorizedRelatedScopeIncludesOtherPurityTiers': ('related-scope-authorized',)},
+    'search-edge': {'testSearchEdgeBackClearsOnlyAfterCompletedReturn': (
+        'search-edge-before', 'search-edge-cancelled', 'search-edge-return-cleared',
+        'search-edge-button-cleared', 'search-edge-manual-cleared',
+    )},
     'home-touch': {'testHomeSortDragsStartingOnCardsNeverOpenDetail': (
         'home-touch-after-left', 'home-touch-after-right', 'home-touch-detail-from-tap',
     )},
@@ -156,7 +161,7 @@ def export_evidence(out, groups):
         for source, target in copies:
             shutil.copy2(source, target)  # Byte-for-byte copies; no crop, recolor or reconstruction.
         source = ('real XCTest simulator attachments; offline synthetic SFW fixture'
-                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation', 'home-pager', 'home-motion', 'search-return', 'search-header')
+                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation', 'home-pager', 'home-motion', 'search-return', 'search-header', 'search-edge', 'related-scope')
                   else 'real XCTest attachments; public SFW; no API key or sensitive image')
         index = {'group': group, 'commit': os.environ.get('GITHUB_SHA'), 'runID': os.environ.get('GITHUB_RUN_ID'),
                  'source': source,

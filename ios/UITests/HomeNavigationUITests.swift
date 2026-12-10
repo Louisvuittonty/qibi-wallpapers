@@ -326,13 +326,16 @@ final class HomeNavigationUITests: XCTestCase {
         try tap(back, "collection back")
         try ready(field, "restored search field")
         try expect("Returned from collection") { !results.exists }
-        try expect("Returning to search retains the submitted query") { field.value as? String == query }
+        try expect("Explicit back clears the draft but keeps submitted history") {
+            let value = field.value as? String ?? ""
+            return value.isEmpty || value == "搜索" || value == "Search"
+        }
         let history = entry.buttons["search.history.\(query)"].firstMatch
         try visible(history, "submitted term in history")
         attach("search-retained-history", in: app)
         try tap(entry.buttons["search.history.delete.\(query)"].firstMatch, "delete the submitted history row")
         try expect("Removed history must no longer expose the submitted row") { !history.exists }
-        XCTAssertEqual(field.value as? String, query, "Deleting a history entry must not erase the draft")
+        XCTAssertFalse((field.value as? String ?? "").contains(query), "Deleting history must not restore the cleared query")
     }
 
     func testManualSearchAndSuggestionUseOneMatchingHeader() throws {
@@ -401,12 +404,13 @@ final class HomeNavigationUITests: XCTestCase {
         attach("search-header-suggested", in: app)
         try tap(back, "return to search entry")
         try checkCollapsedEntry()
+        try expect("Returning from a suggestion clears the input") {
+            let value = field.value as? String ?? ""
+            return value.isEmpty || value == "搜索" || value == "Search"
+        }
         field.tap()
         let keyboard = app.keyboards.firstMatch
         try visible(keyboard, "software keyboard for manual entry")
-        if let value = field.value as? String, value == "nature" {
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
-        }
         field.typeText("cos")
         try expect("typed term is still in the editing field") { field.value as? String == "cos" }
         XCTAssertFalse(back.exists, "Typing must not navigate until submit")
@@ -423,6 +427,95 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertFalse(title.exists)
         try checkCollapsedEntry()
         attach("search-header-entry-return", in: app)
+    }
+
+    func testSearchEdgeBackClearsOnlyAfterCompletedReturn() throws {
+        let app = launch(preferences: ["-appearance": "1", "-search.history": "[]"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-search-return"])
+        try tap(searchTab(in: app), "enter Search")
+        let entry = app.scrollViews["search.screen"].firstMatch
+        let results = app.scrollViews["collection.screen"].firstMatch
+        let field = id("search.field", in: app)
+        let back = app.buttons["collection.back"].firstMatch
+        let title = app.staticTexts["collection.title"].firstMatch
+        func expectEmptyEntry(_ reason: String) throws {
+            try ready(field, reason)
+            try expect("Explicit return clears the field, not its history") {
+                let value = field.value as? String ?? ""
+                return value.isEmpty || value == "搜索" || value == "Search"
+            }
+            XCTAssertFalse(back.exists)
+            XCTAssertFalse(app.keyboards.firstMatch.exists)
+            XCTAssertTrue(entry.buttons["search.history.nature"].exists)
+        }
+        try tap(entry.buttons["search.suggestion.nature"].firstMatch, "submit recommendation")
+        try ready(results.buttons["wallpaper.qa0500"].firstMatch, "real fixture result")
+        try tap(results.buttons["wallpaper.qa0500"].firstMatch, "push a detail from search")
+        try ready(app.buttons["detail.back"].firstMatch, "detail owns its own return")
+        try tap(app.buttons["detail.back"].firstMatch, "return from detail without closing search")
+        try ready(back, "search bridge is usable again after a pushed detail")
+        XCTAssertEqual(title.label, "“nature” 的搜索结果")
+        attach("search-edge-before", in: app)
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.47))
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.47))
+        edge.press(forDuration: 0.08, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.35)
+        try ready(back, "a cancelled short edge drag preserves results")
+        XCTAssertEqual(title.label, "“nature” 的搜索结果")
+        XCTAssertFalse(field.isHittable, "A cancelled drag cannot expose an editable empty search")
+        attach("search-edge-cancelled", in: app)
+        let grid = app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.67))
+        grid.press(forDuration: 0.04,
+                   thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.38)),
+                   withVelocity: .fast, thenHoldForDuration: 0.05)
+        XCTAssertTrue(back.isHittable, "A vertical feed scroll must not pop the search")
+        edge.press(forDuration: 0.05,
+                   thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.47)),
+                   withVelocity: .slow, thenHoldForDuration: 0.08)
+        try expectEmptyEntry("completed native left-edge return")
+        attach("search-edge-return-cleared", in: app)
+        try tap(entry.buttons["search.history.nature"].firstMatch, "history remains usable")
+        try ready(back, "reopened result")
+        try tap(back, "button back uses the same clearing path")
+        try expectEmptyEntry("button return also clears")
+        attach("search-edge-button-cleared", in: app)
+        field.tap()
+        field.typeText("cos")
+        let keyboard = app.keyboards.firstMatch
+        try tap(keyboard.buttons.matching(NSPredicate(format: "label IN %@", ["搜索", "Search", "search"])).firstMatch,
+                "manual keyboard submission")
+        try ready(back, "manual result")
+        XCTAssertEqual(title.label, "“cos” 的搜索结果")
+        try requireFullDock(in: app)
+        edge.press(forDuration: 0.05,
+                   thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.47)),
+                   withVelocity: .slow, thenHoldForDuration: 0.08)
+        try expectEmptyEntry("manual result edge return clears")
+        XCTAssertTrue(entry.buttons["search.history.cos"].exists)
+        attach("search-edge-manual-cleared", in: app)
+    }
+
+    func testAuthorizedRelatedScopeIncludesOtherPurityTiers() throws {
+        let app = launch(preferences: ["-discover.sort": "latest", "-discover.purity": "all",
+                                      "-home.showsPurity": "NO", "-appearance": "1"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-authorized-preview",
+                                          "--qibi-test-related-scope"])
+        let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        let source = feed.buttons["wallpaper.qa8001"].firstMatch
+        try ready(source, "authorized Sketchy origin fixture on Home")
+        try tap(source, "open authorized related-scope source")
+        try visible(app.buttons["detail.zoom"].firstMatch, "fixture original passed existing verification")
+        let gallery = app.scrollViews["detail.galleryScroll"].firstMatch
+        try ready(gallery, "verified source and related gallery")
+        gallery.swipeUp(velocity: .fast)
+        let related = id("detail.related", in: app)
+        try visible(related, "related shelf with all authorized purity tiers")
+        let safe = app.buttons["detail.related.qa0000"].firstMatch
+        let adult = app.buttons["detail.related.qa8002"].firstMatch
+        try visible(safe, "SFW similar result from a Sketchy origin")
+        try visible(adult, "NSFW similar result within the current explicit grant")
+        XCTAssertFalse(app.buttons["detail.related.qa8001"].exists, "The origin itself is excluded")
+        XCTAssertGreaterThan(Int(related.value as? String ?? "0") ?? 0, 0)
+        attach("related-scope-authorized", in: app)
     }
 
     func testSearchKeepsResultsAcrossHomeAndFavorites() throws {

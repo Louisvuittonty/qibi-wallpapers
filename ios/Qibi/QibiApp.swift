@@ -183,25 +183,37 @@ private struct RootView: View {
         .toolbar(.hidden, for: .tabBar)
     }
 
+    private var searchNavigationPath: Binding<[UUID]> {
+        Binding(get: {
+            guard let result = searchResult, result.authorizationRevision == access.revision else { return [] }
+            return [result.id]
+        }, set: { path in
+            // UIKit writes an empty path only after a completed interactive pop.
+            // A cancelled edge drag leaves both the query and the session intact.
+            if path.isEmpty, searchResult != nil { closeSearchResults() }
+        })
+    }
+
     private func searchStack(usesNativeDock: Bool) -> some View {
-        NavigationStack {
-            // Entry and results are two states of one search root, never a second header.
-            Group {
-                if let result = searchResult, result.authorizationRevision == access.revision {
-                    WallpaperCollectionView(title: result.query, query: result.query, style: .search,
-                                            session: result, isActive: showsSearch, backFromSearch: closeSearchResults)
-                        .safeAreaInset(edge: .bottom, spacing: 0) {
-                            if !usesNativeDock { floatingDock }
-                        }
-                        .id(result.id)
-                } else {
-                    WallpaperSearchView(draft: $searchDraft, historyJSON: $searchHistory,
-                                        usesNativeDock: usesNativeDock, isActive: showsSearch,
-                                        submit: submitSearch, close: leaveSearch)
+        NavigationStack(path: searchNavigationPath) {
+            WallpaperSearchView(draft: $searchDraft, historyJSON: $searchHistory,
+                                usesNativeDock: usesNativeDock,
+                                isActive: showsSearch && searchResult == nil,
+                                submit: submitSearch, close: leaveSearch)
+                .navigationDestination(for: UUID.self) { resultID in
+                    if let result = searchResult, result.id == resultID,
+                       result.authorizationRevision == access.revision {
+                        WallpaperCollectionView(title: result.query, query: result.query, style: .search,
+                                                session: result, isActive: showsSearch, backFromSearch: closeSearchResults)
+                            .background { SearchInteractiveBack(isActive: showsSearch).frame(width: 0, height: 0) }
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                if !usesNativeDock { floatingDock }
+                            }
+                            .id(result.id)
+                    }
                 }
-            }
-            .toolbar(.hidden, for: .navigationBar)
-            .toolbar(usesNativeDock ? .automatic : .hidden, for: .tabBar)
+                .toolbar(.hidden, for: .navigationBar)
+                .toolbar(usesNativeDock ? .automatic : .hidden, for: .tabBar)
         }
         .id(access.revision)
     }
@@ -220,7 +232,9 @@ private struct RootView: View {
 
     private func closeSearchResults() {
         nativeSearchPresented = false
-        if let route = searchResult { searchDraft = route.query }
+        // Explicit back (button, native edge pop, or accessibility escape)
+        // returns to a blank entry. Submitted history is deliberately retained.
+        searchDraft = ""
         discardSearchResult()
     }
 

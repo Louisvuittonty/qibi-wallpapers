@@ -224,7 +224,7 @@ struct WallpaperDetailView: View {
                         Color.clear.frame(height: max(0, layout.travel - 1)).allowsHitTesting(false)
                         Color.clear.frame(height: 1).id(ScrollAnchor.related).allowsHitTesting(false)
                         Color.clear.frame(height: max(0, layout.headerEnd - 1)).allowsHitTesting(false)
-                        WallpaperRelatedShelf(originID: wallpaper.id, width: layout.size.width,
+                        WallpaperRelatedShelf(origin: current, width: layout.size.width,
                                               viewportHeight: layout.size.height, scrollSpace: scrollSpace,
                                               isExpanded: scrollOffset > layout.travel - 50)
                             .frame(minHeight: layout.size.height - layout.headerEnd, alignment: .top)
@@ -842,12 +842,13 @@ private struct WallpaperShelfSnap: ScrollTargetBehavior {
 /// Keep this detail-only view in the existing target member; the project uses an explicit source list.
 @MainActor
 private struct WallpaperRelatedShelf: View {
-    let originID: String
+    let origin: Wallpaper
     let width: CGFloat
     let viewportHeight: CGFloat
     let scrollSpace: Namespace.ID
     let isExpanded: Bool
 
+    @EnvironmentObject private var access: AccessStore
     @ObservedObject var blocked = BlockedWallpaperStore.shared
     @StateObject private var feed = FeedStore()
     @State private var attempted = false
@@ -855,16 +856,25 @@ private struct WallpaperRelatedShelf: View {
     @State private var retryEpoch = 0
     @State private var manualTask: Task<Void, Never>?
 
+    private var originID: String { origin.id }
+    private var request: FeedStore.Request? {
+        guard !blocked.contains(originID) else { return nil }
+        return RelatedWallpaperPolicy.request(origin: origin, access: access.snapshot,
+                                              authorizationRevision: access.revision)
+    }
+
     private var results: [Wallpaper] {
-        // Search policy is public SFW even when the source detail is authorized sensitive content.
-        feed.wallpapers.filter { $0.isSFW && $0.id != originID && !blocked.contains($0.id) }
+        guard let request, feed.matches(request) else { return [] }
+        return RelatedWallpaperPolicy.visibleWallpapers(feed.wallpapers, originID: originID,
+                                                        request: request, access: access.snapshot,
+                                                        isBlocked: { blocked.contains($0) })
     }
 
     private var nextPageTrigger: Int? {
-        guard attempted, isExpanded, nearFooter, feed.hasMore, feed.errorMessage == nil else { return nil }
-        // Count accepted pages, not unique IDs: an all-duplicate or locally
-        // hidden page can still have useful results on the next official page.
-        return feed.pageRevision
+        guard let request, feed.matches(request) else { return nil }
+        return RelatedWallpaperPolicy.nextPageTrigger(pageRevision: feed.pageRevision,
+            hasMore: feed.hasMore, hasError: feed.errorMessage != nil, attempted: attempted,
+            isExpanded: isExpanded, nearFooter: nearFooter)
     }
 
     var body: some View {
@@ -887,17 +897,24 @@ private struct WallpaperRelatedShelf: View {
         .accessibilityLabel("相似壁纸")
         .accessibilityValue("\(results.count)")
         .accessibilityIdentifier("detail.related")
-        .task(id: originID) {
-            guard !attempted, Wallpaper.isValidID(originID) else { return }
-            // Preserve the official like: similarity query, but do not intersect
-            // it with the tiny currently-hot subset of the catalogue.
-            await feed.reload(query: "like:\(originID)", kind: .favorites,
-                              filters: SearchFilters(), access: .publicOnly)
-            if !Task.isCancelled { attempted = true }
+        .task(id: "\(originID)|\(origin.purity)|\(access.revision)|\(blocked.contains(originID))") {
+            attempted = false
+            guard let request else {
+                feed.clearForAccessChange()
+                return
+            }
+            await feed.loadIfNeeded(request)
+            guard !Task.isCancelled, self.request == request else { return }
+            attempted = true
+            reportAuthorizationFailure(for: request)
         }
         .task(id: nextPageTrigger) {
             guard nextPageTrigger != nil, !Task.isCancelled else { return }
-            await feed.loadMore()
+            await loadMore()
+        }
+        .onChange(of: access.revision) { _, revision in
+            manualTask?.cancel()
+            feed.discardStaleAuthorization(keeping: revision)
         }
         .onDisappear { manualTask?.cancel() }
     }
@@ -969,8 +986,20 @@ private struct WallpaperRelatedShelf: View {
         retryEpoch &+= 1
         manualTask = Task {
             defer { manualTask = nil }
-            await feed.loadMore()
+            await loadMore()
         }
+    }
+
+    private func loadMore() async {
+        guard !Task.isCancelled, let request, feed.matches(request) else { return }
+        await feed.loadMore()
+        guard !Task.isCancelled, self.request == request else { return }
+        reportAuthorizationFailure(for: request)
+    }
+
+    private func reportAuthorizationFailure(for request: FeedStore.Request) {
+        guard request.access.hasAPIKey, let revision = request.authorizationRevision else { return }
+        access.reportAuthorizationFailure(feed.apiError, for: revision)
     }
 }
 
