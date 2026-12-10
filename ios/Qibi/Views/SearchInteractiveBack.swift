@@ -8,10 +8,14 @@ import UIKit
 @MainActor
 struct SearchInteractiveBack: UIViewControllerRepresentable {
     var isActive: Bool
+    var returnRequested: Bool
+    var onReturnFinished: (Bool, String) -> Void
 
     func makeUIViewController(context: Context) -> Marker { Marker() }
     func updateUIViewController(_ controller: Marker, context: Context) {
         controller.isActive = isActive
+        controller.returnRequested = returnRequested
+        controller.onReturnFinished = onReturnFinished
         controller.connectWhenReady()
     }
     static func dismantleUIViewController(_ controller: Marker, coordinator: ()) {
@@ -20,6 +24,12 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
 
     final class Marker: UIViewController, UIGestureRecognizerDelegate {
         var isActive = false
+        var returnRequested = false
+        var onReturnFinished: (Bool, String) -> Void = { _, _ in }
+        private var pendingTransition = false
+        private var registeredAnimatedCompletion = false
+        private weak var departingNavigation: UINavigationController?
+        private weak var departingOwner: UIViewController?
         private weak var navigation: UINavigationController?
         private weak var destination: UIViewController?
         private weak var recognizer: UIGestureRecognizer?
@@ -45,16 +55,51 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
-            // An interactive pop calls this at the START. Do not turn off its
-            // recognizer mid-drag; a cancelled transition must remain usable.
-            if let transition = navigation?.transitionCoordinator ?? transitionCoordinator {
-                transition.animate(alongsideTransition: nil) { [weak self] context in
-                    if context.isCancelled { self?.connectWhenReady() }
-                    else { self?.disconnect() }
+            guard let nav = navigationController ?? navigation,
+                  let owner = stackOwner(in: nav) ?? destination else { return }
+            departingNavigation = nav
+            departingOwner = owner
+            registeredAnimatedCompletion = false
+            // Capture this completion independently of the marker. SwiftUI may
+            // dismantle the representable before UIKit's final animation frame.
+            if let transition = nav.transitionCoordinator ?? transitionCoordinator {
+                pendingTransition = true
+                let finish = onReturnFinished
+                let registered = transition.animate(alongsideTransition: nil) { [weak self, nav, owner] context in
+                    self?.pendingTransition = false
+                    let removed = !nav.viewControllers.contains { $0 === owner }
+                    if context.isCancelled {
+                        self?.connectWhenReady()
+                        // A cancelled detail push/tab change is not a search pop.
+                        if context.viewController(forKey: .from) === owner {
+                            finish(false, "coordinator,removed=\(removed ? 1 : 0)")
+                        }
+                    } else {
+                        self?.disconnect()
+                        if removed { finish(true, "coordinator,removed=1") }
+                    }
                 }
-            } else {
-                disconnect()
+                registeredAnimatedCompletion = registered
+                if !registered { pendingTransition = false }
             }
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            // Reduce Motion/nonanimated pops may have no coordinator. Never
+            // treat a tab switch, pushed detail, or a generic teardown as pop.
+            if !pendingTransition, !registeredAnimatedCompletion, returnRequested,
+               let nav = departingNavigation, let owner = departingOwner,
+               !nav.viewControllers.contains(where: { $0 === owner }) {
+                onReturnFinished(true, "no-animation,removed=1")
+            }
+            disconnect()
+        }
+
+        private func stackOwner(in nav: UINavigationController) -> UIViewController? {
+            var owner: UIViewController = self
+            while let parent = owner.parent, parent !== nav { owner = parent }
+            return owner === self ? nil : owner
         }
 
         func connectWhenReady() {

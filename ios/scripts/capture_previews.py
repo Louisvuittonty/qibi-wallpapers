@@ -31,7 +31,7 @@ EVIDENCE = {
     'related-scope': {'testAuthorizedRelatedScopeIncludesOtherPurityTiers': ('related-scope-authorized',)},
     'search-edge': {'testSearchEdgeBackClearsOnlyAfterCompletedReturn': (
         'search-edge-before', 'search-edge-cancelled', 'search-edge-return-cleared',
-        'search-edge-button-cleared', 'search-edge-manual-cleared',
+        'search-edge-button-cleared', 'search-edge-manual-cleared', 'search-edge-transition-geometry',
     )},
     'home-touch': {'testHomeSortDragsStartingOnCardsNeverOpenDetail': (
         'home-touch-after-left', 'home-touch-after-right', 'home-touch-detail-from-tap',
@@ -121,6 +121,12 @@ def export_evidence(out, groups):
                         raise SystemExit(f'{group}/{method}: expected a genuine full-screen Simulator PNG')
                 else:
                     geometry = json.loads(raw)
+                    if group in ('home-motion', 'home-scroll', 'home-dark'):
+                        for key in ('nativeMaterialBefore', 'nativeMaterialAfter'):
+                            material = geometry.get(key, '')
+                            if not all(part in material for part in ('view=UIVisualEffectView;', 'native=1;',
+                                                                      'corners=capsule;', 'surfaces=1;', 'solid=0')):
+                                raise SystemExit('Missing the actual native single-surface Liquid Glass provider')
                     if group == 'feed-return':
                         before, after = geometry['before'], geometry['after']
                         if geometry['source'] != 'offline-simulator-fixture' or geometry['id'] != 'qa0213':
@@ -135,6 +141,13 @@ def export_evidence(out, groups):
                         sample = geometry['samples']
                         if min(sample['rail'], sample['track']) < 2 or sample['gx'] <= 17 or sample['rx'] <= 3:
                             raise SystemExit('No verified intermediate track and capsule geometry')
+                    elif group == 'search-edge':
+                        events = geometry['events']
+                        if (geometry['source'] != 'simulator-native-transition-coordinator'
+                                or 'cancelled[coordinator,removed=0,valid=1,rows=' not in events
+                                or 'completed[coordinator,removed=1,valid=1,rows=' not in events
+                                or '];finalized' not in events or 'valid=0' in events):
+                            raise SystemExit('Missing a live result at the real native pop-completion barrier')
                     elif group == 'search-return':
                         before = geometry['before']
                         if geometry['id'] != 'qa0713' or not geometry['requests'].startswith('filtered=1,2;'):
@@ -161,7 +174,7 @@ def export_evidence(out, groups):
         for source, target in copies:
             shutil.copy2(source, target)  # Byte-for-byte copies; no crop, recolor or reconstruction.
         source = ('real XCTest simulator attachments; offline synthetic SFW fixture'
-                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation', 'home-pager', 'home-motion', 'search-return', 'search-header', 'search-edge', 'related-scope')
+                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation', 'home-pager', 'home-motion', 'home-scroll', 'home-dark', 'home-controls', 'search-return', 'search-header', 'search-edge', 'related-scope')
                   else 'real XCTest attachments; public SFW; no API key or sensitive image')
         index = {'group': group, 'commit': os.environ.get('GITHUB_SHA'), 'runID': os.environ.get('GITHUB_RUN_ID'),
                  'source': source,

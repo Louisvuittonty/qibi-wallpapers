@@ -13,6 +13,7 @@ struct HomeSortStrip: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @ScaledMetric(relativeTo: .footnote) private var trackHeight: CGFloat = 44
 
@@ -20,7 +21,8 @@ struct HomeSortStrip: View {
         HomeSortScrollRail(selected: selected, motion: motion,
                           metrics: .init(period: period, height: max(44, trackHeight), scheme: colorScheme,
                                          typeSize: dynamicTypeSize,
-                                         solid: reduceTransparency || contrast == .increased),
+                                         solid: reduceTransparency || contrast == .increased,
+                                         reduceMotion: reduceMotion),
                           control: { item in
             AnyView(sortControl(item)
                 .fixedSize(horizontal: true, vertical: false)
@@ -79,6 +81,7 @@ struct HomeRailMetrics: Equatable {
     let scheme: ColorScheme
     let typeSize: DynamicTypeSize
     let solid: Bool
+    let reduceMotion: Bool
 }
 
 @MainActor
@@ -101,7 +104,9 @@ private struct HomeSortScrollRail: UIViewControllerRepresentable {
 @MainActor
 final class HomeSortRailController: UIViewController {
     private let scroll = UIScrollView()
-    private let capsule = CALayer()
+    // One live native surface moves below the six stable controls. It never
+    // owns their hit testing, scroll extent, or per-frame SwiftUI layout.
+    private let capsule = UIVisualEffectView(effect: nil)
     private let sorts = FeedKind.allCases
     private weak var motion: HomeSwipeMotion?
     private var hosts: [UIHostingController<AnyView>] = []
@@ -116,16 +121,24 @@ final class HomeSortRailController: UIViewController {
 
     override func loadView() {
         let container = UIView()
+        container.backgroundColor = .clear
+        scroll.backgroundColor = .clear
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.automaticallyAdjustsScrollIndicatorInsets = false
         scroll.isDirectionalLockEnabled = true
         scroll.accessibilityIdentifier = "home.sortMenu"
-        capsule.cornerCurve = .continuous
-        capsule.borderWidth = 0.5
+        capsule.isUserInteractionEnabled = false
+        capsule.accessibilityElementsHidden = true
+        capsule.layer.cornerCurve = .continuous
+        if #available(iOS 26.0, *) {
+            capsule.cornerConfiguration = .capsule()
+        } else {
+            capsule.clipsToBounds = true
+        }
         capsule.isHidden = true
-        scroll.layer.addSublayer(capsule)
+        scroll.addSubview(capsule)
         container.addSubview(scroll)
         view = container
     }
@@ -163,15 +176,50 @@ final class HomeSortRailController: UIViewController {
         }
     }
 
-    // One translucent composite over the native scroll edge. No separate live
-    // backdrop sampler per sort button or per intermediate capsule width.
+    // Restore b20's regular Liquid Glass and accent tint without putting a
+    // separate sampler on each label. Configure only on metrics changes;
+    // show(progress:) moves this persistent view, never rebuilds the effect.
     private func updateMaterial(_ metrics: HomeRailMetrics) {
         let traits = UITraitCollection(userInterfaceStyle: metrics.scheme == .dark ? .dark : .light)
-        let accent = UIColor(named: "AccentColor") ?? UIColor.systemMint
-        capsule.backgroundColor = (metrics.solid ? UIColor.secondarySystemGroupedBackground :
-            accent.withAlphaComponent(metrics.scheme == .dark ? 0.23 : 0.19)).resolvedColor(with: traits).cgColor
-        capsule.borderColor = UIColor.label.withAlphaComponent(metrics.solid ? 0.25 : 0.13)
-            .resolvedColor(with: traits).cgColor
+        let accent = (UIColor(named: "AccentColor") ?? UIColor.systemMint).resolvedColor(with: traits)
+        capsule.overrideUserInterfaceStyle = metrics.scheme == .dark ? .dark : .light
+        capsule.backgroundColor = .clear
+        capsule.layer.borderWidth = 0
+        capsule.layer.borderColor = nil
+        if metrics.solid {
+            capsule.effect = nil
+            capsule.backgroundColor = UIColor.secondarySystemGroupedBackground.resolvedColor(with: traits)
+            capsule.layer.borderWidth = 1
+            capsule.layer.borderColor = UIColor.label.withAlphaComponent(0.18)
+                .resolvedColor(with: traits).cgColor
+        } else if #available(iOS 26.0, *) {
+            let glass = UIGlassEffect(style: .regular)
+            glass.tintColor = accent.withAlphaComponent(0.20)
+            glass.isInteractive = !metrics.reduceMotion
+            capsule.effect = glass
+        } else {
+            // iOS 17-18 use a real system material, not a painted glass look.
+            capsule.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+            capsule.layer.borderWidth = 0.5
+            capsule.layer.borderColor = accent.withAlphaComponent(0.12).cgColor
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if PresentationFixture.exercisesHomeMotion {
+            // Read back the installed provider, not the intended branch. Tests
+            // inspect home.sortMenu.value; no observed state is published and
+            // this proof is never recomputed by show(progress:).
+            let provider = capsule.effect.map { String(describing: type(of: $0)) } ?? "none"
+            let viewType = String(describing: type(of: capsule))
+            let surfaces = scroll.subviews.filter { $0 is UIVisualEffectView }.count
+            var native = false
+            var corners = "legacy-radius"
+            if #available(iOS 26.0, *) {
+                native = capsule.effect is UIGlassEffect
+                corners = capsule.cornerConfiguration == .capsule() ? "capsule" : "other"
+            }
+            scroll.accessibilityValue = "view=\(viewType);provider=\(provider);native=\(native ? 1 : 0);corners=\(corners);surfaces=\(surfaces);solid=\(metrics.solid ? 1 : 0)"
+        }
+        #endif
     }
 
     override func viewDidLayoutSubviews() {
@@ -223,10 +271,12 @@ final class HomeSortRailController: UIViewController {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        capsule.bounds = CGRect(x: 0, y: 0, width: width, height: a.height)
-        capsule.cornerRadius = a.height / 2
-        capsule.position = CGPoint(x: center, y: a.midY)
-        capsule.isHidden = false
+        UIView.performWithoutAnimation {
+            capsule.bounds = CGRect(x: 0, y: 0, width: width, height: a.height)
+            if #unavailable(iOS 26.0) { capsule.layer.cornerRadius = a.height / 2 }
+            capsule.center = CGPoint(x: center, y: a.midY)
+            capsule.isHidden = false
+        }
         if abs(scroll.contentOffset.x - offset) > 0.15 {
             scroll.setContentOffset(CGPoint(x: offset, y: 0), animated: false)
         }
@@ -235,7 +285,7 @@ final class HomeSortRailController: UIViewController {
         }
         CATransaction.commit()
         #if DEBUG && targetEnvironment(simulator)
-        let x = capsule.position.x - scroll.contentOffset.x
+        let x = capsule.center.x - scroll.contentOffset.x
         if PresentationFixture.exercisesHomeMotion {
             motion?.observeRail(previousX: lastCapsuleX, currentX: x)
         }

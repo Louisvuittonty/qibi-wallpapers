@@ -20,9 +20,11 @@ final class HomeNavigationUITests: XCTestCase {
     }
 
     func testHomeSortRailAndRankingRange() throws {
-        let app = launch()
+        let app = launch(preferences: ["-appearance": "1"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-home-motion"])
         let rail = app.scrollViews["home.sortMenu"].firstMatch
         try ready(rail, "horizontal sort scroll view")
+        _ = try assertNativeSortGlass(in: app)
         let random = sort("random", in: app)
         try reveal(random, on: rail, towardTrailing: false)
         attach("home-sort-rail-leading", in: app)
@@ -173,13 +175,14 @@ final class HomeNavigationUITests: XCTestCase {
 
     private func checkPinnedMenus(appearance: String, suffix: String) throws {
         let app = launch(preferences: ["-appearance": appearance, "-discover.sort": "latest", "-home.showsPurity": "YES"],
-                         extraArguments: ["--qibi-test-presentation"])
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-home-motion"])
         let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
         let sortRail = app.scrollViews["home.sortMenu"].firstMatch
         let purityRail = app.scrollViews["home.purityMenu"].firstMatch
         try ready(feed, "wallpaper feed")
         try ready(sortRail, "pinned sort rail")
         try ready(purityRail, "pinned purity rail")
+        let material = try assertNativeSortGlass(in: app)
         let latest = sort("latest", in: app)
         try ready(latest, "a real visible sorting button, not just an empty scroll-view frame")
         XCTAssertGreaterThan(latest.frame.width, 44)
@@ -216,7 +219,8 @@ final class HomeNavigationUITests: XCTestCase {
         try ready(latest, "real sorting button after scrolling")
         attach("home-scrolled-glass-rails" + suffix, in: app)
         attachJSON("home-scroll" + suffix + "-geometry", [
-            "source": "live-public-SFW; no key; no sensitive images; no screenshot reconstruction",
+            "source": "offline-simulator-color-bands; no key; no sensitive images; no screenshot reconstruction",
+            "nativeMaterialBefore": material, "nativeMaterialAfter": try assertNativeSortGlass(in: app),
             "gesture": "viewport-relative upward drag through the left wallpaper column", "cardID": cardID,
             "screen": rect(app.frame), "beforeFeed": rect(beforeFeed), "afterFeed": rect(afterFeed),
             "beforeSort": rect(beforeSort), "afterSort": rect(afterSort),
@@ -463,6 +467,10 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertEqual(title.label, "“nature” 的搜索结果")
         XCTAssertFalse(field.isHittable, "A cancelled drag cannot expose an editable empty search")
         attach("search-edge-cancelled", in: app)
+        let returnProof = app.staticTexts["search.returnProof"].firstMatch
+        try expect("Cancelled native return leaves the session valid until its completion") {
+            returnProof.label.contains("cancelled[coordinator,removed=0,valid=1,rows=")
+        }
         let grid = app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.67))
         grid.press(forDuration: 0.04,
                    thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.38)),
@@ -472,6 +480,12 @@ final class HomeNavigationUITests: XCTestCase {
                    thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.47)),
                    withVelocity: .slow, thenHoldForDuration: 0.08)
         try expectEmptyEntry("completed native left-edge return")
+        try expect("Feed survives until the final native pop completion, then is cleared") {
+            returnProof.label.contains("completed[coordinator,removed=1,valid=1,rows=") &&
+                returnProof.label.contains("];finalized")
+        }
+        XCTAssertFalse(returnProof.label.contains("valid=0"), "No premature session invalidation during the pop")
+        XCTAssertFalse(returnProof.label.contains("rows=0"), "The old result feed is kept until the native animation ends")
         attach("search-edge-return-cleared", in: app)
         try tap(entry.buttons["search.history.nature"].firstMatch, "history remains usable")
         try ready(back, "reopened result")
@@ -492,6 +506,10 @@ final class HomeNavigationUITests: XCTestCase {
         try expectEmptyEntry("manual result edge return clears")
         XCTAssertTrue(entry.buttons["search.history.cos"].exists)
         attach("search-edge-manual-cleared", in: app)
+        attachJSON("search-edge-transition-geometry", [
+            "source": "simulator-native-transition-coordinator", "events": returnProof.label,
+            "scope": "lifecycle-order-not-device-frame-rate"
+        ])
     }
 
     func testAuthorizedRelatedScopeIncludesOtherPurityTiers() throws {
@@ -590,6 +608,7 @@ final class HomeNavigationUITests: XCTestCase {
         let latest = sort("latest", in: app)
         try selected(latest, "begin on Latest")
         try ready(feed.buttons["wallpaper.qa0200"].firstMatch, "warm grid")
+        let material = try assertNativeSortGlass(in: app)
         let proof = app.staticTexts["home.motionProof"].firstMatch
         try visible(proof, "debug-only live geometry readout")
         let x = app.coordinate(withNormalizedOffset: CGVector(dx: 0.67, dy: 0.53))
@@ -612,7 +631,9 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertEqual(stats["target"], stats["origin"], "Short held drag should settle back")
         try selected(latest, "the drag did not commit a sort change")
         XCTAssertFalse(app.buttons["detail.back"].firstMatch.exists)
-        attachJSON("home-motion-geometry", ["source": "simulator-while-touch-active", "samples": stats])
+        attachJSON("home-motion-geometry", ["source": "simulator-while-touch-active", "samples": stats,
+                                            "nativeMaterialBefore": material,
+                                            "nativeMaterialAfter": try assertNativeSortGlass(in: app)])
         attach("home-motion-restored", in: app)
     }
 
@@ -1180,6 +1201,17 @@ final class HomeNavigationUITests: XCTestCase {
             }
         }
         try ready(option, "option reachable by horizontal scrolling")
+    }
+
+    private func assertNativeSortGlass(in app: XCUIApplication) throws -> String {
+        let rail = app.scrollViews["home.sortMenu"].firstMatch
+        try visible(rail, "persistent native sort-glass rail")
+        try expect("Selection uses one actual UIKit Liquid Glass capsule, not a painted CALayer") {
+            let value = rail.value as? String ?? ""
+            return value.contains("view=UIVisualEffectView;") && value.contains("native=1;") &&
+                value.contains("corners=capsule;") && value.contains("surfaces=1;") && value.contains("solid=0")
+        }
+        return rail.value as? String ?? ""
     }
 
     private func attach(_ name: String, in app: XCUIApplication) {

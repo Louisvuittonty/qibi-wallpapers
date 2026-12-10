@@ -66,7 +66,10 @@ private struct RootView: View {
     @State private var showsSearch: Bool
     @State private var searchDraft = ""
     @State private var nativeSearchPresented = false
-    @State private var searchResult: CollectionBrowsingSession?
+    @StateObject private var searchNavigation = SearchResultNavigation()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var searchResult: CollectionBrowsingSession? { searchNavigation.result }
 
     init() {
         #if DEBUG
@@ -184,13 +187,10 @@ private struct RootView: View {
     }
 
     private var searchNavigationPath: Binding<[UUID]> {
-        Binding(get: {
-            guard let result = searchResult, result.authorizationRevision == access.revision else { return [] }
-            return [result.id]
-        }, set: { path in
-            // UIKit writes an empty path only after a completed interactive pop.
-            // A cancelled edge drag leaves both the query and the session intact.
-            if path.isEmpty, searchResult != nil { closeSearchResults() }
+        Binding(get: { searchNavigation.path }, set: { path in
+            // A path mutation may precede the end of UIKit's interactive pop.
+            // Keep the result and the current TabView branch until completion.
+            searchNavigation.acceptPath(path)
         })
     }
 
@@ -205,7 +205,12 @@ private struct RootView: View {
                        result.authorizationRevision == access.revision {
                         WallpaperCollectionView(title: result.query, query: result.query, style: .search,
                                                 session: result, isActive: showsSearch, backFromSearch: closeSearchResults)
-                            .background { SearchInteractiveBack(isActive: showsSearch).frame(width: 0, height: 0) }
+                            .background {
+                                SearchInteractiveBack(isActive: showsSearch,
+                                                      returnRequested: searchNavigation.path.isEmpty) { didPop, source in
+                                    searchReturnFinished(resultID, didPop: didPop, source: source)
+                                }.frame(width: 0, height: 0)
+                            }
                             .safeAreaInset(edge: .bottom, spacing: 0) {
                                 if !usesNativeDock { floatingDock }
                             }
@@ -216,6 +221,15 @@ private struct RootView: View {
                 .toolbar(usesNativeDock ? .automatic : .hidden, for: .tabBar)
         }
         .id(access.revision)
+        #if DEBUG && targetEnvironment(simulator)
+        .overlay(alignment: .bottomLeading) {
+            if PresentationFixture.exercisesSearchReturn {
+                Text(searchNavigation.returnProof).font(.system(size: 5))
+                    .accessibilityIdentifier("search.returnProof")
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
     }
 
     private func submitSearch(_ value: String) {
@@ -225,24 +239,38 @@ private struct RootView: View {
         searchDraft = query
         if searchResult?.query != query || searchResult?.authorizationRevision != access.revision {
             discardSearchResult()
-            searchResult = CollectionBrowsingSession(query: query, authorizationRevision: access.revision)
+            searchNavigation.show(CollectionBrowsingSession(query: query, authorizationRevision: access.revision))
         }
         nativeSearchPresented = false
     }
 
     private func closeSearchResults() {
         nativeSearchPresented = false
-        // Explicit back (button, native edge pop, or accessibility escape)
-        // returns to a blank entry. Submitted history is deliberately retained.
-        searchDraft = ""
-        discardSearchResult()
+        // Buttons and VoiceOver use the same native pop as an edge gesture.
+        // Do not release the destination while it is still on screen.
+        withAnimation(reduceMotion ? nil : .default) { searchNavigation.requestReturn() }
     }
 
-    private func discardSearchResult() {
-        let old = searchResult
-        searchResult = nil
-        old?.discard()
+    private func searchReturnFinished(_ id: UUID, didPop: Bool, source: String) {
+        guard searchResult?.id == id else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        searchNavigation.noteNativeReturn(of: id, didPop: didPop, source: source)
+        #endif
+        if !didPop {
+            searchNavigation.restoreCancelledReturn(of: id)
+            return
+        }
+        // Leave the coordinator's completion callback before changing the
+        // searchable provider. This is completion-driven, not a timed delay.
+        DispatchQueue.main.async {
+            guard searchResult?.id == id else { return }
+            nativeSearchPresented = false
+            searchDraft = ""
+            searchNavigation.finishReturn(of: id)
+        }
     }
+
+    private func discardSearchResult() { searchNavigation.discard() }
 
     private func leaveSearch() { activateRoot(selectedTab) }
 
