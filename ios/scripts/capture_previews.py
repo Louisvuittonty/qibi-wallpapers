@@ -152,6 +152,11 @@ def export_evidence(out, groups):
                                 or 'completed[coordinator,removed=1,valid=1,rows=' not in events
                                 or '];finalized' not in events or 'valid=0' in events):
                             raise SystemExit('Missing a live result at the real native pop-completion barrier')
+                        motion = geometry.get('heldDock', [])
+                        if (len(motion) != 3 or any(s.get('id') != i or s.get('held', 0) < 3
+                                or s.get('field', 0) < 2 or s.get('width', 0) < 175
+                                or not 2 <= s.get('first', -1) <= 60 for i, s in enumerate(motion, 1))):
+                            raise SystemExit('Missing actual onscreen native field frames before releasing the edge pan')
                     elif group == 'search-lifecycle':
                         if geometry.get('source') != 'simulator-native-pop-lifecycle' or len(geometry.get('rounds', [])) != 4:
                             raise SystemExit('Missing four real repeated native search returns')

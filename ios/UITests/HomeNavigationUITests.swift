@@ -518,6 +518,25 @@ final class HomeNavigationUITests: XCTestCase {
         let field = id("search.field", in: app)
         let back = app.buttons["collection.back"].firstMatch
         let title = app.staticTexts["collection.title"].firstMatch
+        let motion = app.staticTexts["search.edgeDockMotion"].firstMatch
+        var motions: [[String: Int]] = []
+        func recordHeldDock(_ phase: String) throws {
+            let expected = "\(phase);id=\(motions.count + 1);"
+            try expect("Native \(phase) edge swipe must produce fresh visual samples") {
+                motion.label.hasPrefix(expected)
+            }
+            let pairs: [(String, Int)] = motion.label.split(separator: ";").dropFirst().compactMap { token in
+                let split = token.split(separator: "=", maxSplits: 1)
+                guard split.count == 2, let value = Int(split[1]) else { return nil }
+                return (String(split[0]), value)
+            }
+            let sample = Dictionary(uniqueKeysWithValues: pairs)
+            XCTAssertGreaterThanOrEqual(sample["held"] ?? 0, 3, "Observe real frames while the edge pan is held: \(sample)")
+            XCTAssertGreaterThanOrEqual(sample["field"] ?? 0, 2, "The real native search field must be visible before release: \(sample)")
+            XCTAssertGreaterThanOrEqual(sample["width"] ?? 0, 175, "See the long search field, not just the glyph: \(sample)")
+            XCTAssertTrue((2...60).contains(sample["first"] ?? -1), "The entry field should appear while part of the result is still onscreen: \(sample)")
+            motions.append(sample)
+        }
         func expectEmptyEntry(_ reason: String) throws {
             try ready(field, reason)
             try expect("Explicit return clears the field, not its history") {
@@ -538,11 +557,13 @@ final class HomeNavigationUITests: XCTestCase {
         attach("search-edge-before", in: app)
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.47))
         let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.47))
-        edge.press(forDuration: 0.08, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.35)
+        edge.press(forDuration: 0.08, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.55)
         try ready(back, "a cancelled short edge drag preserves results")
         XCTAssertEqual(title.label, "“nature” 的搜索结果")
+        try requireFullDock(in: app)
         XCTAssertFalse(field.isHittable, "A cancelled drag cannot expose an editable empty search")
         attach("search-edge-cancelled", in: app)
+        try recordHeldDock("cancelled")
         let returnProof = app.staticTexts["search.returnProof"].firstMatch
         try expect("Cancelled native return leaves the session valid until its completion") {
             returnProof.label.contains("cancelled[coordinator,removed=0,valid=1,rows=")
@@ -554,8 +575,9 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertTrue(back.isHittable, "A vertical feed scroll must not pop the search")
         edge.press(forDuration: 0.05,
                    thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.47)),
-                   withVelocity: .slow, thenHoldForDuration: 0.08)
+                   withVelocity: .slow, thenHoldForDuration: 0.35)
         try expectEmptyEntry("completed native left-edge return")
+        try recordHeldDock("completed")
         try expect("Feed survives until the final native pop completion, then is cleared") {
             returnProof.label.contains("completed[coordinator,removed=1,valid=1,rows=") &&
                 returnProof.label.contains("];finalized")
@@ -578,13 +600,14 @@ final class HomeNavigationUITests: XCTestCase {
         try requireFullDock(in: app)
         edge.press(forDuration: 0.05,
                    thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.47)),
-                   withVelocity: .slow, thenHoldForDuration: 0.08)
+                   withVelocity: .slow, thenHoldForDuration: 0.35)
         try expectEmptyEntry("manual result edge return clears")
+        try recordHeldDock("completed")
         XCTAssertTrue(entry.buttons["search.history.cos"].exists)
         attach("search-edge-manual-cleared", in: app)
         attachJSON("search-edge-transition-geometry", [
             "source": "simulator-native-transition-coordinator", "events": returnProof.label,
-            "scope": "lifecycle-order-not-device-frame-rate"
+            "heldDock": motions, "scope": "lifecycle-and-native-field-before-release-not-device-frame-rate"
         ])
     }
 

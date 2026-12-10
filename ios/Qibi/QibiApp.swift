@@ -69,6 +69,8 @@ private struct RootView: View {
     @State private var nativeSearchPresented = false
     @State private var nativeSearchKeyboardVisible = false
     @State private var pendingNativeSearch: String?
+    // A dock presentation hint only; never changes the result or the path.
+    @State private var nativeInteractiveReturnID: UUID?
     @StateObject private var searchNavigation = SearchResultNavigation()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -96,6 +98,7 @@ private struct RootView: View {
                 homeFeed.discardStaleAuthorization(keeping: revision)
                 if searchResult?.authorizationRevision != revision { discardSearchResult() }
                 pendingNativeSearch = nil
+                nativeInteractiveReturnID = nil
                 nativeSearchPresented = false
             }
             .task { await access.restoreSavedAccessIfNeeded() }
@@ -159,7 +162,7 @@ private struct RootView: View {
     }
 
     private var nativeSearchDraft: Binding<String> {
-        Binding(get: { searchDraft }, set: { value in
+        Binding(get: { searchResult == nil ? searchDraft : "" }, set: { value in
             // UIKit can write a final empty value while tearing down the search
             // controller. Never replace the committed query during that phase.
             guard showsSearch, searchResult == nil, pendingNativeSearch == nil else { return }
@@ -190,9 +193,8 @@ private struct RootView: View {
 
     private var searchNavigationPath: Binding<[UUID]> {
         Binding(get: { searchNavigation.path }, set: { path in
-            // A path mutation may precede the end of UIKit's interactive pop.
-            // Keep the result/feed alive until completion. The retained result,
-            // not an early empty path, controls the landing's search provider.
+            // Keep the result/feed alive until the actual UIKit completion. The
+            // dock can preview the landing independently of this path mutation.
             searchNavigation.acceptPath(path)
         })
     }
@@ -211,7 +213,10 @@ private struct RootView: View {
                                                           navigation.result?.id == resultID && navigation.path.isEmpty
                                                       }) { didPop, source in
                                     searchReturnFinished(resultID, didPop: didPop, source: source)
-                                }.frame(width: 0, height: 0)
+                                } onInteractiveDockChange: { visible in
+                                    if usesNativeDock { previewNativeSearchDock(visible, for: resultID) }
+                                }
+                                .frame(width: 0, height: 0)
                             }
                             .safeAreaInset(edge: .bottom, spacing: 0) {
                                 if !usesNativeDock { floatingDock }
@@ -232,6 +237,10 @@ private struct RootView: View {
                 .accessibilityIdentifier("search.returnProof")
             Text("route=\(searchNavigation.path.count);retained=\(searchResult == nil ? 0 : 1);search=\(showsSearch ? 1 : 0);editing=\(nativeSearchPresented ? 1 : 0)")
                 .accessibilityIdentifier("search.stateProof")
+            if PresentationFixture.exercisesSearchReturn {
+                Text(SearchEdgeDockProbe.last)
+                    .accessibilityIdentifier("search.edgeDockMotion")
+            }
         }
         .font(.system(size: 5))
         .allowsHitTesting(false)
@@ -240,10 +249,9 @@ private struct RootView: View {
 
     @ViewBuilder private func searchLanding(usesNativeDock: Bool) -> some View {
         if #available(iOS 26.0, *), usesNativeDock {
-            // A searchable root page still integrates with the result's search
-            // tab on iOS 26. Remove only this landing configuration while a
-            // result is retained, keeping both enclosing hosts unchanged.
-            if searchResult == nil {
+            // Results keep the full native dock at rest. Preview the same native
+            // field during a real side swipe without discarding the result.
+            if searchResult == nil || nativeInteractiveReturnID == searchResult?.id {
                 searchLandingContent(usesNativeDock: true)
                     .searchable(text: nativeSearchDraft, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
                     .onSubmit(of: .search) { endNativeSearchThenSubmit(searchDraft) }
@@ -324,12 +332,22 @@ private struct RootView: View {
         withAnimation(reduceMotion ? nil : .default) { searchNavigation.requestReturn() }
     }
 
+    private func previewNativeSearchDock(_ visible: Bool, for id: UUID) {
+        if visible {
+            guard showsSearch, searchResult?.id == id, searchResult?.authorizationRevision == access.revision else { return }
+            nativeInteractiveReturnID = id
+        } else if nativeInteractiveReturnID == id {
+            nativeInteractiveReturnID = nil
+        }
+    }
+
     private func searchReturnFinished(_ id: UUID, didPop: Bool, source: String) {
         guard searchResult?.id == id else { return }
         #if DEBUG && targetEnvironment(simulator)
         searchNavigation.noteNativeReturn(of: id, didPop: didPop, source: source)
         #endif
         if !didPop {
+            previewNativeSearchDock(false, for: id)
             searchNavigation.restoreCancelledReturn(of: id)
             return
         }
@@ -341,6 +359,7 @@ private struct RootView: View {
             nativeSearchPresented = false
             searchDraft = ""
             searchNavigation.finishReturn(of: id)
+            previewNativeSearchDock(false, for: id)
         }
     }
 
@@ -353,6 +372,7 @@ private struct RootView: View {
             // Changing roots is not the search screen's explicit back action.
             showsSearch = false
             pendingNativeSearch = nil
+            nativeInteractiveReturnID = nil
             nativeSearchKeyboardVisible = false
             nativeSearchPresented = false
             searchResult?.suspend()

@@ -10,12 +10,14 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
     var isActive: Bool
     var returnRequested: () -> Bool
     var onReturnFinished: (Bool, String) -> Void
+    var onInteractiveDockChange: (Bool) -> Void
 
     func makeUIViewController(context: Context) -> Marker { Marker() }
     func updateUIViewController(_ controller: Marker, context: Context) {
         controller.isActive = isActive
         controller.returnRequested = returnRequested
         controller.onReturnFinished = onReturnFinished
+        controller.onInteractiveDockChange = onInteractiveDockChange
         controller.connectWhenReady()
     }
     static func dismantleUIViewController(_ controller: Marker, coordinator: ()) {
@@ -29,6 +31,7 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
         // than relying on a last Bool update arriving before didDisappear.
         var returnRequested: () -> Bool = { false }
         var onReturnFinished: (Bool, String) -> Void = { _, _ in }
+        var onInteractiveDockChange: (Bool) -> Void = { _ in }
         private var pendingTransition = false
         private var registeredAnimatedCompletion = false
         private weak var departingNavigation: UINavigationController?
@@ -67,8 +70,26 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
             // dismantle the representable before UIKit's final animation frame.
             if let transition = nav.transitionCoordinator ?? transitionCoordinator {
                 pendingTransition = true
+                let landing = nav.viewControllers.first
+                let edge = nav.interactivePopGestureRecognizer
+                let interactiveLanding: Bool
+                if #available(iOS 26.0, *) {
+                    interactiveLanding = isActive && UIDevice.current.userInterfaceIdiom == .phone &&
+                        transition.initiallyInteractive && (edge?.state == .began || edge?.state == .changed) &&
+                        landing != nil && landing !== owner && transition.viewController(forKey: .from) === owner &&
+                        transition.viewController(forKey: .to) === landing
+                } else {
+                    interactiveLanding = false
+                }
+                #if DEBUG && targetEnvironment(simulator)
+                let dockProbe = interactiveLanding && PresentationFixture.exercisesSearchReturn
+                    ? view.window.map { SearchEdgeDockProbe(window: $0, transition: transition, edge: edge) } : nil
+                #endif
                 let finish = onReturnFinished
                 let registered = transition.animate(alongsideTransition: nil) { [weak self, nav, owner] context in
+                    #if DEBUG && targetEnvironment(simulator)
+                    dockProbe?.finish(cancelled: context.isCancelled)
+                    #endif
                     self?.pendingTransition = false
                     let removed = !nav.viewControllers.contains { $0 === owner }
                     if context.isCancelled {
@@ -84,6 +105,23 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
                 }
                 registeredAnimatedCompletion = registered
                 if !registered { pendingTransition = false }
+                if registered && interactiveLanding {
+                    #if DEBUG && targetEnvironment(simulator)
+                    dockProbe?.start()
+                    #endif
+                    let change = onInteractiveDockChange
+                    // Leave the UIKit appearance callback before updating SwiftUI.
+                    // The same provider stays mounted through a successful pop.
+                    DispatchQueue.main.async {
+                        guard transition.isInteractive, !transition.isCancelled else { return }
+                        change(true)
+                    }
+                    transition.notifyWhenInteractionChanges { context in
+                        if context.isCancelled {
+                            DispatchQueue.main.async { change(false) }
+                        }
+                    }
+                }
             }
         }
 
