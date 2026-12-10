@@ -321,6 +321,10 @@ final class PresentationFixtureProtocol: URLProtocol {
                     payload = ((offset..<(offset + 24)).map(PresentationFixture.wallpaper),
                                ["current_page": page, "last_page": 2, "per_page": 24, "total": 48])
                 }
+                if PresentationFixture.exercisesPreviewProgress, query == "like:qa0000", page == 1 {
+                    // The preview test must observe an in-flight related request without a visible hint.
+                    delay = 16
+                }
                 let list = try JSONSerialization.jsonObject(with: encoder.encode(payload.0))
                 data = try JSONSerialization.data(withJSONObject: ["data": list, "meta": payload.1])
             } else if url.path.hasPrefix("/api/v1/w/qa"), let index = Int(url.lastPathComponent.dropFirst(2)) {

@@ -884,19 +884,26 @@ private struct WallpaperRelatedShelf: View {
             isExpanded: isExpanded, nearFooter: nearFooter)
     }
 
+    private var showsFooter: Bool {
+        // First lookup is silent. Keep feedback for pagination, errors and empty results.
+        !Wallpaper.isValidID(originID) || (attempted && (!feed.isLoading || feed.pageRevision > 0))
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             if !results.isEmpty { grid(results) }
-            footer
-                .padding(.horizontal, 14)
-                .padding(.top, results.isEmpty ? 21 : 2)
-                .padding(.bottom, 14)
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear.onChange(of: geometry.frame(in: .named(scrollSpace)).minY <= viewportHeight + 160,
-                                             initial: true) { _, near in nearFooter = near }
+            if showsFooter {
+                footer
+                    .padding(.horizontal, 14)
+                    .padding(.top, results.isEmpty ? 21 : 2)
+                    .padding(.bottom, 14)
+                    .background {
+                        GeometryReader { geometry in
+                            Color.clear.onChange(of: geometry.frame(in: .named(scrollSpace)).minY <= viewportHeight + 160,
+                                                 initial: true) { _, near in nearFooter = near }
+                        }
                     }
-                }
+            }
         }
         .frame(width: width)
         .environment(\.qibiImageRetryEpoch, retryEpoch)
@@ -961,10 +968,10 @@ private struct WallpaperRelatedShelf: View {
     @ViewBuilder private var footer: some View {
         if !Wallpaper.isValidID(originID) {
             Text("此壁纸无法查询相似内容").font(.footnote)
-        } else if feed.isLoading || !attempted {
+        } else if feed.isLoading {
             HStack(spacing: 7) {
                 ProgressView().tint(QibiTheme.accent)
-                Text(results.isEmpty ? "正在查找相似壁纸…" : "正在加载更多相似壁纸…").font(.footnote)
+                Text("正在加载更多相似壁纸…").font(.footnote)
             }
         } else if let error = feed.errorMessage {
             VStack(spacing: 4) {

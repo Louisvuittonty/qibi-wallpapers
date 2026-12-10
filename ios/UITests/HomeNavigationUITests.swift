@@ -1032,6 +1032,8 @@ final class HomeNavigationUITests: XCTestCase {
         try expect("The actual thumbnail remains available with 26% HD progress") {
             loading.exists && loading.value as? String == "26%" && thumbnail.exists
         }
+        let relatedHint = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "正在查找相似壁纸")).firstMatch
+        XCTAssertFalse(relatedHint.exists, "Do not show a first-page related lookup hint while the response is delayed")
         let loadingFrame = loading.frame
         let screen = app.frame
         let thumbnailFrame = thumbnail.frame.intersection(screen)
@@ -1063,6 +1065,10 @@ final class HomeNavigationUITests: XCTestCase {
         let cool = try previewPixel(in: readyShot, normalized: pixelLocation)
         XCTAssertGreaterThan(warm.red - warm.blue, 20, "The loading screenshot contains the actual fixture thumbnail")
         XCTAssertGreaterThan(cool.blue - cool.red, 70, "The HD frame visually replaced the low-resolution thumbnail")
+
+        try tap(app.buttons["detail.relatedHandle"].firstMatch, "open the silently loaded related shelf")
+        try visible(app.buttons["detail.related.qa0100"].firstMatch, "the background lookup still returns results", timeout: 30)
+        XCTAssertFalse(relatedHint.exists)
     }
 
     private func previewPixel(in screenshot: XCUIScreenshot, normalized point: CGPoint) throws -> (red: Int, blue: Int) {
