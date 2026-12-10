@@ -12,7 +12,7 @@ on:
         description: Simulator validation scope (the device candidate is packaged independently)
         type: choice
         default: full
-        options: [full, filters, content, presentation, feed, feed-ui, touch-preview, touch-ui, random-dock, continuity, continuity-ui, retained-motion, retained-tablet, retained-header, search-dock, search-related, search-glass, device-preview]
+        options: [full, filters, content, presentation, feed, feed-ui, touch-preview, touch-ui, random-dock, continuity, continuity-ui, retained-motion, retained-tablet, retained-header, search-dock, search-related, search-glass, search-provider, device-preview]
 
 permissions:
   contents: read
@@ -33,6 +33,7 @@ jobs:
         ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && (
           inputs.focus == 'retained-motion' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":35,"test_minutes":28},{"label":"test-home-motion","batches":"home-motion home-pager home-touch","job_minutes":45,"test_minutes":37},{"label":"test-search-return","batches":"search-return search-header","job_minutes":43,"test_minutes":35}]}'
           || inputs.focus == 'search-glass' && '{"include":[{"label":"test-search-tail","batches":"search-header search-lifecycle search-edge search-return","job_minutes":54,"test_minutes":47},{"label":"test-native-glass","batches":"home-motion home-scroll home-dark home-controls home-pager home-touch","job_minutes":60,"test_minutes":52},{"label":"test-model","batches":"unit","job_minutes":35,"test_minutes":28}]}'
+          || inputs.focus == 'search-provider' && '{"include":[{"label":"test-search-entry-model","batches":"search-header unit","job_minutes":38,"test_minutes":30},{"label":"test-search-lifecycle","batches":"search-edge search-lifecycle search-return","job_minutes":54,"test_minutes":47},{"label":"test-native-glass","batches":"home-scroll home-dark home-motion home-controls home-pager home-touch","job_minutes":60,"test_minutes":52}]}'
           || inputs.focus == 'search-related' && '{"include":[{"label":"test-search-edge","batches":"search-header search-edge search-return","job_minutes":54,"test_minutes":47},{"label":"test-related-model","batches":"related-scope unit","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'search-dock' && '{"include":[{"label":"test-search-dock","batches":"search-return search-header home-pager unit","job_minutes":54,"test_minutes":47}]}'
           || inputs.focus == 'retained-header' && '{"include":[{"label":"test-search-header","batches":"search-header","job_minutes":35,"test_minutes":28}]}'
@@ -52,7 +53,7 @@ jobs:
     if: inputs.focus != 'device-preview'
     # build11 on Intel spent ~6m before the first test and 149s in app launch.
     # Use Apple Silicon for ALL real UI jobs, not only the old interactions job.
-    runs-on: ${{ (inputs.focus == 'search-dock' || inputs.focus == 'search-related' || inputs.focus == 'search-glass') && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ (inputs.focus == 'search-dock' || inputs.focus == 'search-related' || inputs.focus == 'search-glass' || inputs.focus == 'search-provider') && 'macos-26' || 'macos-15' }}
     # Reserve time for always-upload even after a bounded simulator failure.
     timeout-minutes: ${{ matrix.job_minutes }}
     defaults:
@@ -150,8 +151,8 @@ jobs:
   package-reference-candidate:
     # Simulator failures must not hide device-compiler errors on the preview branch.
     # This diagnostic artifact isn't a release and doesn't certify UI test results.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ios/reference-alignment-preview' && inputs.focus != 'filters' && inputs.focus != 'feed-ui' && inputs.focus != 'touch-ui' && inputs.focus != 'continuity-ui' && inputs.focus != 'retained-tablet' && inputs.focus != 'retained-header' && inputs.focus != 'search-related' && inputs.focus != 'search-glass'
-    runs-on: ${{ (inputs.focus == 'search-dock' || inputs.focus == 'search-related' || inputs.focus == 'search-glass') && 'macos-26' || 'macos-15' }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ios/reference-alignment-preview' && inputs.focus != 'filters' && inputs.focus != 'feed-ui' && inputs.focus != 'touch-ui' && inputs.focus != 'continuity-ui' && inputs.focus != 'retained-tablet' && inputs.focus != 'retained-header' && inputs.focus != 'search-related' && inputs.focus != 'search-glass' && inputs.focus != 'search-provider'
+    runs-on: ${{ (inputs.focus == 'search-dock' || inputs.focus == 'search-related' || inputs.focus == 'search-glass' || inputs.focus == 'search-provider') && 'macos-26' || 'macos-15' }}
     timeout-minutes: 20
     defaults:
       run:

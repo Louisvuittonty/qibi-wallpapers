@@ -84,6 +84,11 @@ private struct RootView: View {
 
     var body: some View {
         tabs
+            #if DEBUG && targetEnvironment(simulator)
+            .overlay(alignment: .bottomLeading) {
+                if PresentationFixture.observesSearchReturn { searchLifecycleProbe }
+            }
+            #endif
             .onChange(of: access.revision) { _, revision in
                 homeFeed.discardStaleAuthorization(keeping: revision)
                 if searchResult?.authorizationRevision != revision { discardSearchResult() }
@@ -111,19 +116,13 @@ private struct RootView: View {
     }
 
     @available(iOS 26.0, *)
-    @ViewBuilder private var nativeTabs: some View {
-        // Arm the dedicated Search tab while on a root without a saved result.
-        // Home → Search then uses the system's in-place dock morph. A result
-        // uses the same destinations WITHOUT an attached search controller, so
-        // Favorites stays reachable and switching back doesn't reopen editing.
-        if searchResult == nil {
-            nativeTabHost
-                .searchable(text: nativeSearchDraft, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
-                .onSubmit(of: .search) { submitSearch(searchDraft) }
-                .tabViewSearchActivation(.automatic)
-        } else {
-            nativeTabHost
-        }
+    private var nativeTabs: some View {
+        // The tab/navigation hosts must not change identity when a result opens
+        // or finishes popping. The landing navigation item owns its searchable
+        // provider; result destinations do not. UIKit can then restore the same
+        // input on pop instead of reinstalling a provider on a new root TabView.
+        nativeTabHost
+            .tabViewSearchActivation(.automatic)
     }
 
     @available(iOS 26.0, *)
@@ -189,17 +188,15 @@ private struct RootView: View {
     private var searchNavigationPath: Binding<[UUID]> {
         Binding(get: { searchNavigation.path }, set: { path in
             // A path mutation may precede the end of UIKit's interactive pop.
-            // Keep the result and the current TabView branch until completion.
+            // Keep the result/feed alive until completion; neither the tab host
+            // nor the landing's native search provider is conditional on it.
             searchNavigation.acceptPath(path)
         })
     }
 
     private func searchStack(usesNativeDock: Bool) -> some View {
         NavigationStack(path: searchNavigationPath) {
-            WallpaperSearchView(draft: $searchDraft, historyJSON: $searchHistory,
-                                usesNativeDock: usesNativeDock,
-                                isActive: showsSearch && searchResult == nil,
-                                submit: submitSearch, close: leaveSearch)
+            searchLanding(usesNativeDock: usesNativeDock)
                 .navigationDestination(for: UUID.self) { resultID in
                     if let result = searchResult, result.id == resultID,
                        result.authorizationRevision == access.revision {
@@ -223,20 +220,36 @@ private struct RootView: View {
                 .toolbar(usesNativeDock ? .automatic : .hidden, for: .tabBar)
         }
         .id(access.revision)
-        #if DEBUG && targetEnvironment(simulator)
-        .overlay(alignment: .bottomLeading) {
-            if PresentationFixture.observesSearchReturn {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(searchNavigation.returnProof)
-                        .accessibilityIdentifier("search.returnProof")
-                    Text("route=\(searchNavigation.path.count);retained=\(searchResult == nil ? 0 : 1);search=\(showsSearch ? 1 : 0);editing=\(nativeSearchPresented ? 1 : 0)")
-                        .accessibilityIdentifier("search.stateProof")
-                }
-                .font(.system(size: 5))
-                .allowsHitTesting(false)
-            }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var searchLifecycleProbe: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(searchNavigation.returnProof)
+                .accessibilityIdentifier("search.returnProof")
+            Text("route=\(searchNavigation.path.count);retained=\(searchResult == nil ? 0 : 1);search=\(showsSearch ? 1 : 0);editing=\(nativeSearchPresented ? 1 : 0)")
+                .accessibilityIdentifier("search.stateProof")
         }
-        #endif
+        .font(.system(size: 5))
+        .allowsHitTesting(false)
+    }
+    #endif
+
+    @ViewBuilder private func searchLanding(usesNativeDock: Bool) -> some View {
+        if #available(iOS 26.0, *), usesNativeDock {
+            searchLandingContent(usesNativeDock: true)
+                .searchable(text: nativeSearchDraft, isPresented: nativeSearchPresentation, prompt: Text("搜索"))
+                .onSubmit(of: .search) { submitSearch(searchDraft) }
+        } else {
+            searchLandingContent(usesNativeDock: false)
+        }
+    }
+
+    private func searchLandingContent(usesNativeDock: Bool) -> some View {
+        WallpaperSearchView(draft: $searchDraft, historyJSON: $searchHistory,
+                            usesNativeDock: usesNativeDock,
+                            isActive: showsSearch && searchResult == nil,
+                            submit: submitSearch, close: leaveSearch)
     }
 
     private func submitSearch(_ value: String) {
@@ -275,8 +288,9 @@ private struct RootView: View {
             searchNavigation.restoreCancelledReturn(of: id)
             return
         }
-        // Leave the coordinator's completion callback before changing the
-        // searchable provider. This is completion-driven, not a timed delay.
+        // Leave the coordinator's completion callback before invalidating the
+        // retained result/feed. The landing's provider stays installed throughout
+        // the pop; no root TabView or searchable branch is replaced here.
         DispatchQueue.main.async {
             guard searchResult?.id == id else { return }
             nativeSearchPresented = false

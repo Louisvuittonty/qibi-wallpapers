@@ -380,11 +380,13 @@ final class HomeNavigationUITests: XCTestCase {
         }
         try checkCollapsedEntry()
         attach("search-header-entry", in: app)
-        try tap(self.tab(.home, in: app), "the compact button returns to the previous root")
-        try ready(app.scrollViews["home.wallpaperScroll"].firstMatch, "back to Home from the compact bar")
-        try requireFullDock(in: app)
-        try tap(searchTab(in: app), "open Search a second time")
-        try checkCollapsedEntry()
+        for round in 1...3 {
+            try tap(self.tab(.home, in: app), "the compact button returns to Home, round \(round)")
+            try ready(app.scrollViews["home.wallpaperScroll"].firstMatch, "Home after leaving the compact bar")
+            try requireFullDock(in: app)
+            try tap(searchTab(in: app), "reenter Search, round \(round)")
+            try checkCollapsedEntry()
+        }
         let back = window.buttons["collection.back"].firstMatch
         let title = window.staticTexts["collection.title"].firstMatch
         let fold = window.buttons["collection.togglePurity"].firstMatch
@@ -466,7 +468,8 @@ final class HomeNavigationUITests: XCTestCase {
                 try tap(searchTab(in: app), "reenter the compact search dock")
                 try ready(field, "entry after returning from Home")
             }
-            try tap(entry.buttons["search.suggestion.\(term)"].firstMatch, "submit \(term) round \(index)")
+            let trigger = index == 1 || index == 3 ? "history" : "suggestion"
+            try tap(entry.buttons["search.\(trigger).\(term)"].firstMatch, "submit \(term) from \(trigger) round \(index)")
             try ready(back, "native result for repeated return")
             try ready(app.scrollViews["collection.screen"].buttons["wallpaper.qa0000"].firstMatch,
                       "the result has real fixture rows before pop")
@@ -487,7 +490,7 @@ final class HomeNavigationUITests: XCTestCase {
                 attach(label + "-failure", in: app)
                 attachJSON(label + "-failure-geometry", ["state": state.label, "events": events.label])
             }
-            XCTAssertTrue(finalized, "Actual pop completion must finalize before restoring the input provider")
+            XCTAssertTrue(finalized, "Actual pop completion must finalize the retained result before the landing accepts edits")
             try ready(field, "the native single input after return \(index)")
             let value = field.value as? String ?? ""
             XCTAssertTrue(value.isEmpty || value == "搜索" || value == "Search")
