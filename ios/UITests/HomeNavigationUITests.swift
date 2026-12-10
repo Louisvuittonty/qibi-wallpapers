@@ -174,7 +174,9 @@ final class HomeNavigationUITests: XCTestCase {
     }
 
     private func checkPinnedMenus(appearance: String, suffix: String) throws {
-        let app = launch(preferences: ["-appearance": appearance, "-discover.sort": "latest", "-home.showsPurity": "YES"],
+        // A mutable sort must not be pinned by NSArgumentDomain; establish
+        // Latest through the same real control that the user operates.
+        let app = launch(preferences: ["-appearance": appearance, "-home.showsPurity": "YES"],
                          extraArguments: ["--qibi-test-presentation", "--qibi-test-home-motion"])
         let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
         let sortRail = app.scrollViews["home.sortMenu"].firstMatch
@@ -184,6 +186,9 @@ final class HomeNavigationUITests: XCTestCase {
         try ready(purityRail, "pinned purity rail")
         let material = try assertNativeSortGlass(in: app)
         let latest = sort("latest", in: app)
+        try reveal(latest, on: sortRail)
+        if !latest.isSelected { try tap(latest, "establish Latest through its real button") }
+        try selected(latest, "Latest before the scroll and tab round trip")
         try ready(latest, "a real visible sorting button, not just an empty scroll-view frame")
         XCTAssertGreaterThan(latest.frame.width, 44)
         let first = feed.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "wallpaper.")).firstMatch
@@ -344,7 +349,7 @@ final class HomeNavigationUITests: XCTestCase {
 
     func testManualSearchAndSuggestionUseOneMatchingHeader() throws {
         let app = launch(preferences: ["-appearance": "1", "-search.history": "[]"],
-                         extraArguments: ["--qibi-test-presentation"])
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-search-lifecycle"])
         try requireFullDock(in: app)
         let beforeY = self.tab(.home, in: app).frame.midY
         attach("search-header-home", in: app)
@@ -431,6 +436,74 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertFalse(title.exists)
         try checkCollapsedEntry()
         attach("search-header-entry-return", in: app)
+    }
+
+    func testRepeatedButtonReturnsRestoreNativeSearchDock() throws {
+        try checkRepeatedSearchReturns(nonanimated: false)
+    }
+
+    func testNonanimatedButtonReturnsRestoreNativeSearchDock() throws {
+        try checkRepeatedSearchReturns(nonanimated: true)
+    }
+
+    private func checkRepeatedSearchReturns(nonanimated: Bool) throws {
+        let app = launch(preferences: ["-appearance": "1", "-search.history": "[]"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-search-lifecycle"] +
+                            (nonanimated ? ["--qibi-test-nonanimated-search-return"] : []))
+        let entry = app.scrollViews["search.screen"].firstMatch
+        let field = id("search.field", in: app)
+        let state = app.staticTexts["search.stateProof"].firstMatch
+        let events = app.staticTexts["search.returnProof"].firstMatch
+        let back = app.buttons["collection.back"].firstMatch
+        let label = nonanimated ? "search-no-animation" : "search-repeated-button"
+        var rounds: [[String: String]] = []
+        try tap(searchTab(in: app), "enter native Search without focusing")
+        for (index, term) in ["nature", "nature", "cosplay", "nature"].enumerated() {
+            try ready(field, "the sole input before round \(index)")
+            if index == 1 || index == 3 {
+                try tap(tab(.home, in: app), "leave the compact entry for Home")
+                try requireFullDock(in: app)
+                try tap(searchTab(in: app), "reenter the compact search dock")
+                try ready(field, "entry after returning from Home")
+            }
+            try tap(entry.buttons["search.suggestion.\(term)"].firstMatch, "submit \(term) round \(index)")
+            try ready(back, "native result for repeated return")
+            try ready(app.scrollViews["collection.screen"].buttons["wallpaper.qa0000"].firstMatch,
+                      "the result has real fixture rows before pop")
+            try requireFullDock(in: app)
+            let before = state.label
+            XCTAssertTrue(before.hasPrefix("route=1;retained=1;search=1;"))
+            try tap(back, "return by the same visible button")
+            // Preserve a real screen and non-secret model state before raising
+            // a failure, distinguishing a missing completion from provider/AX.
+            let deadline = ProcessInfo.processInfo.systemUptime + 12
+            var finalized = false
+            repeat {
+                finalized = state.label.hasPrefix("route=0;retained=0;search=1;")
+                if finalized { break }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.35))
+            } while ProcessInfo.processInfo.systemUptime < deadline
+            if !finalized {
+                attach(label + "-failure", in: app)
+                attachJSON(label + "-failure-geometry", ["state": state.label, "events": events.label])
+            }
+            XCTAssertTrue(finalized, "Actual pop completion must finalize before restoring the input provider")
+            try ready(field, "the native single input after return \(index)")
+            let value = field.value as? String ?? ""
+            XCTAssertTrue(value.isEmpty || value == "搜索" || value == "Search")
+            XCTAssertFalse(back.exists)
+            XCTAssertFalse(app.keyboards.firstMatch.exists)
+            XCTAssertFalse(tab(.favorites, in: app).isHittable)
+            XCTAssertFalse(tab(.settings, in: app).isHittable)
+            XCTAssertTrue(entry.buttons["search.history.\(term)"].exists)
+            XCTAssertTrue(events.label.hasSuffix("];finalized"))
+            XCTAssertFalse(events.label.contains("valid=0"))
+            XCTAssertFalse(events.label.contains("rows=0"))
+            rounds.append(["before": before, "after": state.label, "events": events.label])
+        }
+        attach(label + "-restored", in: app)
+        attachJSON(label + "-geometry", ["source": "simulator-native-pop-lifecycle",
+                                         "nonanimated": nonanimated, "rounds": rounds])
     }
 
     func testSearchEdgeBackClearsOnlyAfterCompletedReturn() throws {

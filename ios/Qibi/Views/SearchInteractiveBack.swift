@@ -8,7 +8,7 @@ import UIKit
 @MainActor
 struct SearchInteractiveBack: UIViewControllerRepresentable {
     var isActive: Bool
-    var returnRequested: Bool
+    var returnRequested: () -> Bool
     var onReturnFinished: (Bool, String) -> Void
 
     func makeUIViewController(context: Context) -> Marker { Marker() }
@@ -24,7 +24,10 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
 
     final class Marker: UIViewController, UIGestureRecognizerDelegate {
         var isActive = false
-        var returnRequested = false
+        // SwiftUI may remove this destination before updating its departing
+        // representable. Read intent from the retained scene model, rather
+        // than relying on a last Bool update arriving before didDisappear.
+        var returnRequested: () -> Bool = { false }
         var onReturnFinished: (Bool, String) -> Void = { _, _ in }
         private var pendingTransition = false
         private var registeredAnimatedCompletion = false
@@ -88,7 +91,7 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
             super.viewDidDisappear(animated)
             // Reduce Motion/nonanimated pops may have no coordinator. Never
             // treat a tab switch, pushed detail, or a generic teardown as pop.
-            if !pendingTransition, !registeredAnimatedCompletion, returnRequested,
+            if !pendingTransition, !registeredAnimatedCompletion, returnRequested(),
                let nav = departingNavigation, let owner = departingOwner,
                !nav.viewControllers.contains(where: { $0 === owner }) {
                 onReturnFinished(true, "no-animation,removed=1")

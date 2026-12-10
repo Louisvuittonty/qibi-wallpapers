@@ -207,7 +207,9 @@ private struct RootView: View {
                                                 session: result, isActive: showsSearch, backFromSearch: closeSearchResults)
                             .background {
                                 SearchInteractiveBack(isActive: showsSearch,
-                                                      returnRequested: searchNavigation.path.isEmpty) { didPop, source in
+                                                      returnRequested: { [navigation = searchNavigation] in
+                                                          navigation.result?.id == resultID && navigation.path.isEmpty
+                                                      }) { didPop, source in
                                     searchReturnFinished(resultID, didPop: didPop, source: source)
                                 }.frame(width: 0, height: 0)
                             }
@@ -223,10 +225,15 @@ private struct RootView: View {
         .id(access.revision)
         #if DEBUG && targetEnvironment(simulator)
         .overlay(alignment: .bottomLeading) {
-            if PresentationFixture.exercisesSearchReturn {
-                Text(searchNavigation.returnProof).font(.system(size: 5))
-                    .accessibilityIdentifier("search.returnProof")
-                    .allowsHitTesting(false)
+            if PresentationFixture.observesSearchReturn {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(searchNavigation.returnProof)
+                        .accessibilityIdentifier("search.returnProof")
+                    Text("route=\(searchNavigation.path.count);retained=\(searchResult == nil ? 0 : 1);search=\(showsSearch ? 1 : 0);editing=\(nativeSearchPresented ? 1 : 0)")
+                        .accessibilityIdentifier("search.stateProof")
+                }
+                .font(.system(size: 5))
+                .allowsHitTesting(false)
             }
         }
         #endif
@@ -248,6 +255,14 @@ private struct RootView: View {
         nativeSearchPresented = false
         // Buttons and VoiceOver use the same native pop as an edge gesture.
         // Do not release the destination while it is still on screen.
+        #if DEBUG && targetEnvironment(simulator)
+        if PresentationFixture.usesNonanimatedSearchReturn {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { searchNavigation.requestReturn() }
+            return
+        }
+        #endif
         withAnimation(reduceMotion ? nil : .default) { searchNavigation.requestReturn() }
     }
 

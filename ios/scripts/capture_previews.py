@@ -28,6 +28,10 @@ EVIDENCE = {
         'search-header-home', 'search-header-entry', 'search-header-suggested',
         'search-header-typing', 'search-header-manual', 'search-header-entry-return',
     )},
+    'search-lifecycle': {
+        'testRepeatedButtonReturnsRestoreNativeSearchDock': ('search-repeated-button-restored', 'search-repeated-button-geometry'),
+        'testNonanimatedButtonReturnsRestoreNativeSearchDock': ('search-no-animation-restored', 'search-no-animation-geometry'),
+    },
     'related-scope': {'testAuthorizedRelatedScopeIncludesOtherPurityTiers': ('related-scope-authorized',)},
     'search-edge': {'testSearchEdgeBackClearsOnlyAfterCompletedReturn': (
         'search-edge-before', 'search-edge-cancelled', 'search-edge-return-cleared',
@@ -148,6 +152,15 @@ def export_evidence(out, groups):
                                 or 'completed[coordinator,removed=1,valid=1,rows=' not in events
                                 or '];finalized' not in events or 'valid=0' in events):
                             raise SystemExit('Missing a live result at the real native pop-completion barrier')
+                    elif group == 'search-lifecycle':
+                        if geometry.get('source') != 'simulator-native-pop-lifecycle' or len(geometry.get('rounds', [])) != 4:
+                            raise SystemExit('Missing four real repeated native search returns')
+                        for sample in geometry['rounds']:
+                            if (not sample['before'].startswith('route=1;retained=1;search=1;')
+                                    or not sample['after'].startswith('route=0;retained=0;search=1;')
+                                    or not sample['events'].endswith('];finalized')
+                                    or 'valid=0' in sample['events'] or 'rows=0' in sample['events']):
+                                raise SystemExit('Search provider restored without a verified retained-result pop completion')
                     elif group == 'search-return':
                         before = geometry['before']
                         if geometry['id'] != 'qa0713' or not geometry['requests'].startswith('filtered=1,2;'):
@@ -174,7 +187,7 @@ def export_evidence(out, groups):
         for source, target in copies:
             shutil.copy2(source, target)  # Byte-for-byte copies; no crop, recolor or reconstruction.
         source = ('real XCTest simulator attachments; offline synthetic SFW fixture'
-                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation', 'home-pager', 'home-motion', 'home-scroll', 'home-dark', 'home-controls', 'search-return', 'search-header', 'search-edge', 'related-scope')
+                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation', 'home-pager', 'home-motion', 'home-scroll', 'home-dark', 'home-controls', 'search-return', 'search-header', 'search-edge', 'search-lifecycle', 'related-scope')
                   else 'real XCTest attachments; public SFW; no API key or sensitive image')
         index = {'group': group, 'commit': os.environ.get('GITHUB_SHA'), 'runID': os.environ.get('GITHUB_RUN_ID'),
                  'source': source,

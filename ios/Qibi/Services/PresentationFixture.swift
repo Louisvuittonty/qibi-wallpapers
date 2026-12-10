@@ -10,6 +10,9 @@ enum PresentationFixture {
     static let exercisesFeedContinuity = ProcessInfo.processInfo.arguments.contains("--qibi-test-feed-continuity")
     static let exercisesHomePager = ProcessInfo.processInfo.arguments.contains("--qibi-test-home-pager")
     static let exercisesSearchReturn = ProcessInfo.processInfo.arguments.contains("--qibi-test-search-return")
+    // Observe lifecycle without changing the search data, page timing, or masks.
+    static let observesSearchReturn = exercisesSearchReturn || ProcessInfo.processInfo.arguments.contains("--qibi-test-search-lifecycle")
+    static let usesNonanimatedSearchReturn = ProcessInfo.processInfo.arguments.contains("--qibi-test-nonanimated-search-return")
     static let exercisesRelatedScope = ProcessInfo.processInfo.arguments.contains("--qibi-test-related-scope")
     static let exercisesHomeMotion = ProcessInfo.processInfo.arguments.contains("--qibi-test-home-motion")
     static let host = "qibi-ui-fixture.invalid"
