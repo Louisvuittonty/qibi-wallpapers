@@ -12,7 +12,7 @@ on:
         description: Simulator validation scope (the device candidate is packaged independently)
         type: choice
         default: full
-        options: [full, filters, content, presentation, feed, feed-ui, touch-preview, touch-ui, random-dock, continuity, continuity-ui, retained-motion, retained-tablet, retained-header, search-dock, search-related, search-glass, search-provider, favorites-save, detail-loading, device-preview]
+        options: [full, filters, content, presentation, feed, feed-ui, touch-preview, touch-ui, random-dock, continuity, continuity-ui, retained-motion, retained-tablet, retained-header, search-dock, search-related, search-glass, search-provider, favorites-save, detail-loading, device-preview, device-preview-intel]
 
 permissions:
   contents: read
@@ -52,7 +52,7 @@ jobs:
           || inputs.focus == 'filters' && '{"include":[{"label":"test-filters","batches":"filters","job_minutes":38,"test_minutes":30},{"label":"test-purity-home","batches":"purity-ui","job_minutes":38,"test_minutes":30}]}'
           || '{"include":[{"label":"test-model","batches":"unit","job_minutes":38,"test_minutes":30},{"label":"test-home-scroll","batches":"home-scroll","job_minutes":38,"test_minutes":30},{"label":"test-filters","batches":"filters","job_minutes":38,"test_minutes":30},{"label":"test-purity-home","batches":"purity-ui","job_minutes":38,"test_minutes":30},{"label":"test-purity-collection","batches":"collection-purity","job_minutes":38,"test_minutes":30},{"label":"test-regressions","batches":"home-controls search detail navigation settings","job_minutes":70,"test_minutes":62}]}')
           || '{"include":[{"label":"build","batches":"all","job_minutes":95,"test_minutes":75}]}') }}
-    if: inputs.focus != 'device-preview'
+    if: inputs.focus != 'device-preview' && inputs.focus != 'device-preview-intel'
     # Use Apple Silicon by default. The detail-only preview can use Intel when
     # the hosted arm64 queues cannot start jobs; Xcode/SDK and assertions stay the same.
     runs-on: ${{ inputs.focus == 'detail-loading' && 'macos-15-intel' || (inputs.focus == 'search-dock' || inputs.focus == 'search-related' || inputs.focus == 'search-glass' || inputs.focus == 'search-provider') && 'macos-26' || 'macos-15' }}
@@ -154,7 +154,7 @@ jobs:
     # Simulator failures must not hide device-compiler errors on the preview branch.
     # This diagnostic artifact isn't a release and doesn't certify UI test results.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ios/reference-alignment-preview' && inputs.focus != 'filters' && inputs.focus != 'feed-ui' && inputs.focus != 'touch-ui' && inputs.focus != 'continuity-ui' && inputs.focus != 'retained-tablet' && inputs.focus != 'retained-header' && inputs.focus != 'search-related' && inputs.focus != 'search-glass' && inputs.focus != 'search-provider'
-    runs-on: ${{ inputs.focus == 'detail-loading' && 'macos-15-intel' || (inputs.focus == 'search-dock' || inputs.focus == 'search-related' || inputs.focus == 'search-glass' || inputs.focus == 'search-provider') && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ (inputs.focus == 'detail-loading' || inputs.focus == 'device-preview-intel') && 'macos-15-intel' || (inputs.focus == 'search-dock' || inputs.focus == 'search-related' || inputs.focus == 'search-glass' || inputs.focus == 'search-provider') && 'macos-26' || 'macos-15' }}
     timeout-minutes: 20
     defaults:
       run:
