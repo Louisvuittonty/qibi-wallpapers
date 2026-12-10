@@ -128,6 +128,9 @@ struct WallpaperGrid: View {
     var showsFavoriteBadge = true
     var openWallpaper: ((Wallpaper) -> Void)? = nil
     var fixedWidth: CGFloat? = nil
+    // Standalone grids such as Favorites have no purity selector. This only
+    // scopes related results; authorized originals are still shown and opened.
+    var relatedPurity: PurityFilter = .sfw
     @EnvironmentObject private var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
     @State private var containerWidth: CGFloat = 0
@@ -194,8 +197,10 @@ struct WallpaperGrid: View {
                 card.onTapGesture { openWallpaper(wallpaper) }
             }
         } else {
-            NavigationLink { WallpaperDetailView(wallpaper: wallpaper) } label: { label }
-                .buttonStyle(.plain)
+            NavigationLink { [relatedPurity] in
+                WallpaperDetailView(wallpaper: wallpaper, relatedPurity: relatedPurity)
+            } label: { label }
+            .buttonStyle(.plain)
         }
     }
 

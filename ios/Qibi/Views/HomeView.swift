@@ -17,7 +17,12 @@ struct HomeView: View {
     @State private var motion = HomeSwipeMotion()
     @State private var showsFilters = false
     @State private var showsAccessSettings = false
-    @State private var selectedWallpaper: Wallpaper?
+    @State private var selectedWallpaper: DetailSelection?
+
+    private struct DetailSelection: Hashable {
+        let wallpaper: Wallpaper
+        let relatedPurity: PurityFilter
+    }
 
     init(feed: HomeFeedShelf) { self.feed = feed }
 
@@ -55,8 +60,8 @@ struct HomeView: View {
         }
         .navigationTitle("首页")
         .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(item: $selectedWallpaper) { wallpaper in
-            WallpaperDetailView(wallpaper: wallpaper)
+        .navigationDestination(item: $selectedWallpaper) { selection in
+            WallpaperDetailView(wallpaper: selection.wallpaper, relatedPurity: selection.relatedPurity)
         }
         .sheet(isPresented: $showsFilters) {
             FiltersView(filters: preferredFilters, entry: .home, apply: rememberFilters)
@@ -131,7 +136,7 @@ struct HomeView: View {
               page.feed.matches(page.key.request(access: access.snapshot)),
               page.key.filters.purity.includes(wallpaper.purity), access.snapshot.canView(wallpaper),
               !BlockedWallpaperStore.shared.contains(wallpaper.id) else { return }
-        selectedWallpaper = wallpaper
+        selectedWallpaper = DetailSelection(wallpaper: wallpaper, relatedPurity: page.key.filters.purity)
     }
 
     private func chooseSort(_ value: FeedKind) { kind = value }
@@ -193,8 +198,9 @@ private struct HomeFeedViewport<Notice: View>: View {
             LazyVStack(spacing: 0) {
                 notices.padding(.horizontal, 14)
                 WallpaperFeedResults(feed: feed, wallpapers: visible, reload: refresh, paginate: paginate,
-                                     openWallpaper: { open($0, page) }, fixedGridWidth: gridWidth,
-                                     awaitingFirstPage: !feed.matches(request), automaticPagination: isActive)
+                                     relatedPurity: page.key.filters.purity, openWallpaper: { open($0, page) },
+                                     fixedGridWidth: gridWidth, awaitingFirstPage: !feed.matches(request),
+                                     automaticPagination: isActive)
                     .padding(.top, 3)
                     .padding(.bottom, 112)
             }
@@ -254,6 +260,7 @@ struct WallpaperFeedResults: View {
     let wallpapers: [Wallpaper]
     let reload: () async -> Void
     let paginate: () async -> Void
+    let relatedPurity: PurityFilter
     var openWallpaper: ((Wallpaper) -> Void)? = nil
     var fixedGridWidth: CGFloat? = nil
     var awaitingFirstPage = false
@@ -297,7 +304,8 @@ struct WallpaperFeedResults: View {
                     }
                 }
             } else {
-                WallpaperGrid(wallpapers: visible, openWallpaper: openWallpaper, fixedWidth: fixedGridWidth)
+                WallpaperGrid(wallpapers: visible, openWallpaper: openWallpaper, fixedWidth: fixedGridWidth,
+                              relatedPurity: relatedPurity)
                 if let message = feed.errorMessage {
                     InlineNotice(message: message).padding(.horizontal, 10)
                 }

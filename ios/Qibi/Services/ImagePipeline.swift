@@ -23,25 +23,34 @@ actor ImagePipeline {
         cache.image(for: Self.cacheRequest(url, maxPixel: maxPixel).1)
     }
 
-    func image(for url: URL, maxPixel: CGFloat = 900) async throws -> UIImage {
+    /// Reports increasing integer transfer percentages on the download delegate queue, if known.
+    /// Cached previews and downloads without a trustworthy length do not report progress.
+    func image(for url: URL, maxPixel: CGFloat = 900,
+               onProgress: (@Sendable (Int) -> Void)? = nil) async throws -> UIImage {
         try Task.checkCancellation()
         let (pixels, key) = Self.cacheRequest(url, maxPixel: maxPixel)
         if let image = cache.image(for: key) { return image }
         #if DEBUG && targetEnvironment(simulator)
         if PresentationFixture.enabled, url.host == PresentationFixture.host {
-            if url.path.hasPrefix("/original/"),
-               PresentationFixture.holdsOriginal || (PresentationFixture.authorizedPreview && url.lastPathComponent == "qa0000.jpg") {
-                // Long enough to swipe, inspect and return while it is still loading.
-                try await Task.sleep(for: .seconds(300))
+            let isOriginal = url.path.hasPrefix("/original/")
+            let image: UIImage
+            if isOriginal, PresentationFixture.exercisesPreviewProgress {
+                image = try await PresentationFixture.progressPreview(for: url, onProgress: onProgress)
+            } else {
+                if isOriginal,
+                   PresentationFixture.holdsOriginal || (PresentationFixture.authorizedPreview && url.lastPathComponent == "qa0000.jpg") {
+                    // Long enough to swipe, inspect and return while it is still loading.
+                    try await Task.sleep(for: .seconds(300))
+                }
+                image = await PresentationFixture.image(for: url)
             }
-            let image = await PresentationFixture.image(for: url)
             try Task.checkCancellation()
             cache.insert(image, for: key)
             return image
         }
         #endif
 
-        let file = try await Self.downloadOriginal(from: url)
+        let file = try await Self.downloadOriginal(from: url, onProgress: onProgress)
         defer { try? FileManager.default.removeItem(at: file) }
         try Task.checkCancellation()
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -64,7 +73,8 @@ actor ImagePipeline {
     }
 
     /// Ownership of this temporary file passes to the caller, who must remove it.
-    static func downloadOriginal(from url: URL) async throws -> URL {
+    static func downloadOriginal(from url: URL,
+                                 onProgress: (@Sendable (Int) -> Void)? = nil) async throws -> URL {
         guard isSecureImageURL(url) else { throw ImagePipelineError.insecureURL }
         #if DEBUG && targetEnvironment(simulator)
         if PresentationFixture.exercisesFavoritesBatch, url.host == PresentationFixture.host {
@@ -72,7 +82,7 @@ actor ImagePipeline {
             return try await PresentationFixture.favoriteBatchOriginal(for: url)
         }
         #endif
-        let file = try await BoundedImageDownload(url: url).start()
+        let file = try await BoundedImageDownload(url: url, onProgress: onProgress).start()
         if Task.isCancelled {
             try? FileManager.default.removeItem(at: file)
             throw CancellationError()
@@ -127,10 +137,46 @@ enum ImagePipelineError: LocalizedError {
     }
 }
 
+/// Filters byte counts for display only. Unknown or inconsistent lengths must not
+/// prevent the downloader from accepting an otherwise valid, bounded image.
+struct ImageDownloadProgress {
+    private var reportedLength: Int64?
+    private var reportedPercent = -1
+
+    static func contentLength(for response: HTTPURLResponse) -> Int64? {
+        // Only compare like-for-like byte counts. Transformed or ambiguously framed
+        // bodies can have a header length that doesn't describe bytes written to disk.
+        let encoding = response.value(forHTTPHeaderField: "Content-Encoding")?
+            .trimmingCharacters(in: .whitespaces).lowercased() ?? "identity"
+        guard encoding == "identity",
+              response.value(forHTTPHeaderField: "Transfer-Encoding") == nil,
+              response.value(forHTTPHeaderField: "Content-Range") == nil,
+              let header = response.value(forHTTPHeaderField: "Content-Length")?.trimmingCharacters(in: .whitespaces),
+              header.utf8.allSatisfy({ (48...57).contains($0) }),
+              let length = Int64(header), length > 0, length == response.expectedContentLength else { return nil }
+        return length
+    }
+
+    mutating func advance(written: Int64, expected: Int64, contentLength: Int64?) -> Int? {
+        guard contentLength == expected, expected > 0,
+              expected <= ImagePipeline.maximumDownloadBytes,
+              written >= 0, written <= expected,
+              reportedLength == nil || reportedLength == expected else { return nil }
+        // The byte cap above guarantees multiplication fits in Int64. Floor so
+        // 100% means all declared bytes have been written, not just rounded up.
+        let percent = Int(written * 100 / expected)
+        guard percent > reportedPercent else { return nil }
+        reportedLength = expected
+        reportedPercent = percent
+        return percent
+    }
+}
+
 /// A disk-backed URLSession download, with cancellation and a hard byte/time budget.
 /// The lock protects the continuation against races between URLSession and Task cancellation.
 private final class BoundedImageDownload: NSObject, URLSessionDownloadDelegate {
     private let url: URL
+    private let onProgress: (@Sendable (Int) -> Void)?
     private let lock = NSLock()
     private var continuation: CheckedContinuation<URL, Error>?
     private var session: URLSession?
@@ -138,11 +184,15 @@ private final class BoundedImageDownload: NSObject, URLSessionDownloadDelegate {
     private var finished = false
     // Delegate callbacks use URLSession's serial delegate queue.
     private var redirects = 0
+    private var progress = ImageDownloadProgress()
     private static let supportedMIMEs: Set<String> = [
         "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"
     ]
 
-    init(url: URL) { self.url = url }
+    init(url: URL, onProgress: (@Sendable (Int) -> Void)?) {
+        self.url = url
+        self.onProgress = onProgress
+    }
 
     func start() async throws -> URL {
         try await withTaskCancellationHandler {
@@ -236,12 +286,19 @@ private final class BoundedImageDownload: NSObject, URLSessionDownloadDelegate {
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
         do {
-            _ = try validate(downloadTask.response)
+            let response = try validate(downloadTask.response)
             // Enforced even for chunked bodies, absent/incorrect Content-Length, or endless streams.
             guard totalBytesWritten <= ImagePipeline.maximumDownloadBytes,
                   totalBytesExpectedToWrite <= ImagePipeline.maximumDownloadBytes else {
                 throw ImagePipelineError.tooLarge
             }
+            guard let onProgress,
+                  let percent = progress.advance(written: totalBytesWritten, expected: totalBytesExpectedToWrite,
+                                                 contentLength: ImageDownloadProgress.contentLength(for: response)),
+                  lock.withLock({ !finished && task === downloadTask }) else { return }
+            // Do not run caller code under the cancellation lock. A callback already
+            // in flight can race cancellation; view callers must use their request token.
+            onProgress(percent)
         } catch {
             finish(.failure(error))
         }

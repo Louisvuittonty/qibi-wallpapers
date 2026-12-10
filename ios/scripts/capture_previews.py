@@ -36,7 +36,13 @@ EVIDENCE = {
         'testRepeatedButtonReturnsRestoreNativeSearchDock': ('search-repeated-button-restored', 'search-repeated-button-geometry'),
         'testNonanimatedButtonReturnsRestoreNativeSearchDock': ('search-no-animation-restored', 'search-no-animation-geometry'),
     },
-    'related-scope': {'testAuthorizedRelatedScopeIncludesOtherPurityTiers': ('related-scope-authorized',)},
+    'related-scope': {
+        'testAuthorizedRelatedScopeIncludesOtherPurityTiers': ('related-scope-authorized',),
+        'testSafeSelectionRestrictsRelatedWithAnAuthorizedKey': ('related-scope-safe-only',),
+    },
+    'preview-progress': {'testHDPreviewShowsThumbnailAndDownloadPercent': (
+        'preview-progress-loading', 'preview-progress-ready',
+    )},
     'search-edge': {'testSearchEdgeBackClearsOnlyAfterCompletedReturn': (
         'search-edge-before', 'search-edge-cancelled', 'search-edge-return-cleared',
         'search-edge-button-cleared', 'search-edge-manual-cleared', 'search-edge-transition-geometry',

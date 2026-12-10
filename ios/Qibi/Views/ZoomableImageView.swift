@@ -1,23 +1,30 @@
 import SwiftUI
 import UIKit
 
-/// Shared by image decoding and the authorized detail preflight. A network
-/// check is part of loading a preview, not a separate lock screen.
+/// Shared by image loading and the authorized detail preflight. A percentage
+/// requires an actual byte total; verification and unknown lengths stay indeterminate.
 struct WallpaperPreviewLoading: View {
+    var percent: Int? = nil
+
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 7) {
             ProgressView().tint(.white)
-            Text("正在加载高清预览…")
-                .font(.callout)
-                .multilineTextAlignment(.center)
+            if let percent {
+                Text(verbatim: "\(percent)%")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+            } else {
+                Text("加载中").font(.caption.weight(.medium))
+            }
         }
-        .foregroundStyle(.white.opacity(0.8))
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 280)
-        .fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 15)
+        .padding(.vertical, 10)
+        .frame(minWidth: 72, minHeight: 57)
+        .background(.black.opacity(0.46), in: RoundedRectangle(cornerRadius: 12))
+        .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("正在加载高清预览…")
+        .accessibilityValue(percent.map { "\($0)%" } ?? "")
         .accessibilityIdentifier("detail.previewLoading")
         .allowsHitTesting(false)
         .transition(.identity)
@@ -28,6 +35,8 @@ struct WallpaperPreviewLoading: View {
 @MainActor
 struct ZoomableImageView: View {
     let url: URL
+    let thumbnailURL: URL
+    let fallbackThumbnailURL: URL
     let maxPixel: CGFloat
     let framingRequest: Int
     let cropRatio: CGFloat?
@@ -39,13 +48,16 @@ struct ZoomableImageView: View {
     @State private var image: UIImage?
     @State private var errorMessage: String?
     @State private var isLoading = true
+    @State private var downloadPercent: Int?
     @State private var retry = 0
     @State private var activeRequest = UUID()
 
-    init(url: URL, maxPixel: CGFloat = 3200, framingRequest: Int, cropRatio: CGFloat?,
-         mirrored: Bool, givesVerticalSwipesToShelf: Bool, imageBlurRadius: CGFloat,
-         showsStatus: Bool, onImageReady: @escaping (Bool) -> Void) {
+    init(url: URL, thumbnailURL: URL, fallbackThumbnailURL: URL, maxPixel: CGFloat = 3200,
+         framingRequest: Int, cropRatio: CGFloat?, mirrored: Bool, givesVerticalSwipesToShelf: Bool,
+         imageBlurRadius: CGFloat, showsStatus: Bool, onImageReady: @escaping (Bool) -> Void) {
         self.url = url
+        self.thumbnailURL = thumbnailURL
+        self.fallbackThumbnailURL = fallbackThumbnailURL
         self.maxPixel = maxPixel
         self.framingRequest = framingRequest
         self.cropRatio = cropRatio
@@ -66,8 +78,13 @@ struct ZoomableImageView: View {
                                         cropRatio: cropRatio, mirrored: mirrored,
                                         givesVerticalSwipesToShelf: givesVerticalSwipesToShelf)
                         .blur(radius: imageBlurRadius, opaque: false)
-                } else if showsStatus && isLoading {
-                    WallpaperPreviewLoading()
+                } else if isLoading {
+                    WallpaperPreviewThumbnail(primary: thumbnailURL, fallback: fallbackThumbnailURL,
+                                              blurRadius: imageBlurRadius)
+                        .id([thumbnailURL, fallbackThumbnailURL])
+                        .overlay {
+                            if showsStatus { WallpaperPreviewLoading(percent: downloadPercent) }
+                        }
                 } else if showsStatus {
                     VStack(spacing: 14) {
                         Image(systemName: "photo.badge.exclamationmark").font(.largeTitle)
@@ -95,8 +112,24 @@ struct ZoomableImageView: View {
         image = nil
         errorMessage = nil
         isLoading = true
+        downloadPercent = nil
+        // A single bounded stream hops from the download delegate to SwiftUI.
+        // Do not queue a main-actor task for every received network chunk.
+        let (updates, continuation) = AsyncStream<Int>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let progressTask = Task { @MainActor in
+            for await percent in updates {
+                guard !Task.isCancelled, activeRequest == token, isLoading else { return }
+                downloadPercent = max(downloadPercent ?? 0, percent)
+            }
+        }
+        defer {
+            continuation.finish()
+            progressTask.cancel()
+        }
         do {
-            let result = try await ImagePipeline.shared.image(for: url, maxPixel: maxPixel)
+            let result = try await ImagePipeline.shared.image(for: url, maxPixel: maxPixel, onProgress: { percent in
+                continuation.yield(percent)
+            })
             try Task.checkCancellation()
             guard activeRequest == token else { return }
             image = result
@@ -105,6 +138,53 @@ struct ZoomableImageView: View {
             guard !Task.isCancelled, activeRequest == token else { return }
             isLoading = false
             errorMessage = (error as? ImagePipelineError)?.errorDescription ?? "图片加载失败，请检查网络后重试。"
+        }
+    }
+}
+
+/// Reuse the list card's bounded image before starting another thumbnail request.
+/// It never becomes a zoomable HD preview or changes availability of its controls.
+@MainActor
+private struct WallpaperPreviewThumbnail: View {
+    let primary: URL
+    let fallback: URL
+    let blurRadius: CGFloat
+    @State private var loaded: UIImage?
+
+    private static let maxPixel: CGFloat = 800
+    private var cached: UIImage? {
+        let pipeline = ImagePipeline.shared
+        return pipeline.cachedImage(for: primary, maxPixel: Self.maxPixel)
+            ?? pipeline.cachedImage(for: fallback, maxPixel: Self.maxPixel)
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let thumbnail = loaded ?? cached {
+                Image(uiImage: thumbnail)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+                    .blur(radius: blurRadius)
+                    .accessibilityLabel("壁纸缩略图")
+                    .accessibilityIdentifier("detail.previewThumbnail")
+            }
+        }
+        .allowsHitTesting(false)
+        .task { await load() }
+    }
+
+    private func load() async {
+        if let cached { loaded = cached; return }
+        // A cold entry can show the smaller preview first rather than wait for HD.
+        for url in primary == fallback ? [primary] : [fallback, primary] {
+            guard !Task.isCancelled else { return }
+            if let image = try? await ImagePipeline.shared.image(for: url, maxPixel: Self.maxPixel),
+               !Task.isCancelled {
+                loaded = image
+                return
+            }
         }
     }
 }

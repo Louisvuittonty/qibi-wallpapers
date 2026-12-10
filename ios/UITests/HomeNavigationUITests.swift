@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Real iOS 26 UI. Public SFW data or an explicit offline simulator fixture; never use real keys.
@@ -612,29 +613,86 @@ final class HomeNavigationUITests: XCTestCase {
     }
 
     func testAuthorizedRelatedScopeIncludesOtherPurityTiers() throws {
+        // Explicitly select all tiers; the stored grant alone must not widen a Safe-origin shelf.
         let app = launch(preferences: ["-discover.sort": "latest", "-discover.purity": "all",
-                                      "-home.showsPurity": "NO", "-appearance": "1"],
+                                      "-home.showsPurity": "YES", "-appearance": "1", "-search.history": "[]"],
                          extraArguments: ["--qibi-test-presentation", "--qibi-test-authorized-preview",
                                           "--qibi-test-related-scope"])
+        for tier in ["sfw", "sketchyOnly", "nsfw"] {
+            try selected(app.buttons["home.purity.\(tier)"].firstMatch, "explicit all-tier Home: \(tier)")
+        }
         let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
-        let source = feed.buttons["wallpaper.qa8001"].firstMatch
-        try ready(source, "authorized Sketchy origin fixture on Home")
-        try tap(source, "open authorized related-scope source")
-        try visible(app.buttons["detail.zoom"].firstMatch, "fixture original passed existing verification", timeout: 30)
-        let gallery = app.scrollViews["detail.galleryScroll"].firstMatch
-        try ready(gallery, "verified source and related gallery")
-        gallery.swipeUp(velocity: .fast)
+        try ready(feed.buttons["wallpaper.qa8001"].firstMatch, "authenticated all-tier feed has a Sketchy card")
+        try tap(feed.buttons["wallpaper.qa0001"].firstMatch, "open the same SFW source as the Safe-only test")
+        try tap(app.buttons["detail.relatedHandle"].firstMatch, "show all selected purity tiers")
         let related = id("detail.related", in: app)
-        try visible(related, "related shelf with all authorized purity tiers")
-        let safe = app.buttons["detail.related.qa0000"].firstMatch
-        let adult = app.buttons["detail.related.qa8002"].firstMatch
-        try visible(safe, "SFW similar result from a Sketchy origin")
-        try visible(adult, "NSFW similar result within the current explicit grant")
-        XCTAssertFalse(app.buttons["detail.related.qa8001"].exists, "The origin itself is excluded")
-        try expect("Both official related pages were accepted, excluding only the source") {
-            Int(related.value as? String ?? "0") == 4
+        try visible(related, "related shelf with all selected purity tiers")
+        for (card, tier) in [("qa0000", "SFW"), ("qa8001", "Sketchy"), ("qa8002", "NSFW")] {
+            try visible(app.buttons["detail.related.\(card)"].firstMatch, "synthetic \(tier) similar result")
+        }
+        XCTAssertFalse(app.buttons["detail.related.qa0001"].exists, "The origin itself is excluded")
+        try expect("Both authenticated related pages were accepted, excluding only the source") {
+            related.value as? String == "4"
         }
         attach("related-scope-authorized", in: app)
+
+        // Search has its own selection: Safe search must not inherit this all-tier Home mask.
+        try tap(app.buttons["detail.back"].firstMatch, "return to all-tier Home")
+        try openSafeSearchDetail(in: app)
+        try assertSafeRelated(["qa0031"], excluding: "qa0030", in: app)
+    }
+
+    func testSafeSelectionRestrictsRelatedWithAnAuthorizedKey() throws {
+        let app = launch(preferences: ["-discover.sort": "latest", "-discover.purity": "sfw",
+                                      "-home.showsPurity": "YES", "-appearance": "1"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-authorized-preview",
+                                          "--qibi-test-related-scope", "--qibi-test-safe-related-scope"])
+        let safe = app.buttons["home.purity.sfw"].firstMatch
+        let sketchy = app.buttons["home.purity.sketchyOnly"].firstMatch
+        let adult = app.buttons["home.purity.nsfw"].firstMatch
+        try expect("Home has a restored grant (both tiers unlocked), but only Safe is selected") {
+            safe.isSelected && sketchy.exists && adult.exists && sketchy.label == "敏感" && adult.label == "成人" &&
+                !sketchy.isSelected && !adult.isSelected
+        }
+        let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        let source = feed.buttons["wallpaper.qa0001"].firstMatch
+        try ready(source, "public Home SFW card with an available API grant")
+        for restricted in ["qa8001", "qa8002", "qa8003"] {
+            XCTAssertFalse(feed.buttons["wallpaper.\(restricted)"].exists, "Safe-only Home excludes \(restricted)")
+        }
+        try tap(source, "open the Home Safe-only source")
+        // The two distinct cards only load with a public `purity=100` like: request on BOTH pages.
+        try assertSafeRelated(["qa0010", "qa0011"], excluding: "qa0001", in: app)
+        attach("related-scope-safe-only", in: app)
+
+        try tap(app.buttons["detail.related.qa0010"].firstMatch, "open a related card from the Safe shelf")
+        try assertSafeRelated(["qa0020"], excluding: "qa0010", in: app)
+    }
+
+    private func assertSafeRelated(_ cards: [String], excluding source: String, in app: XCUIApplication) throws {
+        try tap(app.buttons["detail.relatedHandle"].firstMatch, "expand Safe-only related shelf for \(source)")
+        let related = id("detail.related", in: app)
+        try visible(related, "Safe-only related shelf")
+        for card in cards {
+            try ready(app.buttons["detail.related.\(card)"].firstMatch, "public SFW related card \(card)")
+        }
+        try expect("Only the expected Safe cards were accepted for \(source)") {
+            related.value as? String == "\(cards.count)"
+        }
+        for excluded in [source, "qa8001", "qa8002", "qa8003"] {
+            XCTAssertFalse(app.buttons["detail.related.\(excluded)"].exists, "Safe related shelf excludes \(excluded)")
+        }
+    }
+
+    private func openSafeSearchDetail(in app: XCUIApplication) throws {
+        try tap(searchTab(in: app), "open independent Search")
+        let entry = app.scrollViews["search.screen"].firstMatch
+        try tap(entry.buttons["search.suggestion.nature"].firstMatch, "submit the offline public search")
+        try selected(app.buttons["collection.purity.sfw"].firstMatch, "Search Safe selection")
+        XCTAssertFalse(app.buttons["collection.purity.sketchyOnly"].firstMatch.isSelected)
+        XCTAssertFalse(app.buttons["collection.purity.nsfw"].firstMatch.isSelected)
+        let results = app.scrollViews["collection.screen"].firstMatch
+        try tap(results.buttons["wallpaper.qa0030"].firstMatch, "open the Safe result from Search")
     }
 
     func testSearchKeepsResultsAcrossHomeAndFavorites() throws {
@@ -960,6 +1018,66 @@ final class HomeNavigationUITests: XCTestCase {
             }
             try tap(back, "return from \(tier) preview")
         }
+    }
+
+    func testHDPreviewShowsThumbnailAndDownloadPercent() throws {
+        let app = launch(preferences: ["-discover.sort": "latest", "-appearance": "1"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-preview-progress"])
+        let feed = app.scrollViews["home.wallpaperScroll"].firstMatch
+        try tap(feed.buttons["wallpaper.qa0000"].firstMatch, "open the synthetic wallpaper with a finite HD download")
+        let loading = id("detail.previewLoading", in: app)
+        let thumbnail = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR label == %@",
+            "detail.previewThumbnail", "壁纸缩略图")).firstMatch
+        let hd = id("detail.preview", in: app)
+        try expect("The actual thumbnail remains available with 26% HD progress") {
+            loading.exists && loading.value as? String == "26%" && thumbnail.exists
+        }
+        let loadingFrame = loading.frame
+        let screen = app.frame
+        let thumbnailFrame = thumbnail.frame.intersection(screen)
+        let loadingShot = XCUIScreen.main.screenshot()
+        attach("preview-progress-loading", screenshot: loadingShot)
+        XCTAssertFalse(hd.exists, "HD must not replace the thumbnail before download completion")
+        XCTAssertGreaterThan(thumbnailFrame.width, screen.width * 0.7)
+        XCTAssertGreaterThan(thumbnailFrame.height, screen.height * 0.4)
+        XCTAssertGreaterThan(loadingFrame.width, 0)
+        XCTAssertGreaterThan(loadingFrame.height, 0)
+        XCTAssertLessThanOrEqual(loadingFrame.width, min(200, thumbnailFrame.width * 0.65), "No wide progress strip")
+        XCTAssertLessThanOrEqual(loadingFrame.height, 100, "The percent overlay must stay compact")
+        XCTAssertEqual(loadingFrame.midX, thumbnailFrame.midX, accuracy: 12)
+        XCTAssertEqual(loadingFrame.midY, thumbnailFrame.midY, accuracy: 28)
+        try expect("The thumbnail stays in place as the HD percentage advances to 78%") {
+            loading.exists && loading.value as? String == "78%" && thumbnail.exists
+        }
+        try visible(hd, "completed synthetic HD preview", timeout: 20)
+        try expect("The HD frame clears both the thumbnail and the percent overlay") {
+            !thumbnail.exists && !loading.exists
+        }
+        let readyShot = XCUIScreen.main.screenshot()
+        attach("preview-progress-ready", screenshot: readyShot)
+
+        // Synthetic qa0000 bands are warm; its HD fixture is blue. Sample away from chrome
+        // and the center overlay, to distinguish a real thumbnail from just its AX label.
+        let pixelLocation = CGPoint(x: 0.28, y: 0.35)
+        let warm = try previewPixel(in: loadingShot, normalized: pixelLocation)
+        let cool = try previewPixel(in: readyShot, normalized: pixelLocation)
+        XCTAssertGreaterThan(warm.red - warm.blue, 20, "The loading screenshot contains the actual fixture thumbnail")
+        XCTAssertGreaterThan(cool.blue - cool.red, 70, "The HD frame visually replaced the low-resolution thumbnail")
+    }
+
+    private func previewPixel(in screenshot: XCUIScreenshot, normalized point: CGPoint) throws -> (red: Int, blue: Int) {
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        let rect = CGRect(x: (CGFloat(image.width) * point.x).rounded(.down),
+                          y: (CGFloat(image.height) * point.y).rounded(.down), width: 1, height: 1)
+        let sample = try XCTUnwrap(image.cropping(to: rect))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return (Int(pixel[0]), Int(pixel[2]))
     }
 
     func testSlowPreviewCanScrollToRelatedWithoutLoadingBarAndKeepsActionsAligned() throws {
@@ -1369,7 +1487,11 @@ final class HomeNavigationUITests: XCTestCase {
 
     private func attach(_ name: String, in app: XCUIApplication) {
         // XCUIScreen avoids the app-wide AX lookup performed by app.screenshot().
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attach(name, screenshot: XCUIScreen.main.screenshot())
+    }
+
+    private func attach(_ name: String, screenshot: XCUIScreenshot) {
+        let shot = XCTAttachment(screenshot: screenshot)
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)

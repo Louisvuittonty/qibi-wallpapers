@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor
 struct WallpaperDetailView: View {
     let wallpaper: Wallpaper
+    private let relatedPurity: PurityFilter
     @EnvironmentObject var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
     @ObservedObject private var blocked = BlockedWallpaperStore.shared
@@ -57,7 +58,10 @@ struct WallpaperDetailView: View {
     private let accent = Color(red: 0.38, green: 0.72, blue: 0.60)
     private let background = Color(red: 0.045, green: 0.055, blue: 0.055)
 
-    init(wallpaper: Wallpaper) { self.wallpaper = wallpaper }
+    init(wallpaper: Wallpaper, relatedPurity: PurityFilter = .sfw) {
+        self.wallpaper = wallpaper
+        self.relatedPurity = relatedPurity
+    }
 
     private var detailedWallpaper: Wallpaper? {
         guard let verifiedDetail, verifiedDetail.revision == access.revision,
@@ -199,7 +203,8 @@ struct WallpaperDetailView: View {
         return ScrollViewReader { reader in
             ScrollView {
                 ZStack(alignment: .top) {
-                    ZoomableImageView(url: current.path, framingRequest: framingRequest,
+                    ZoomableImageView(url: current.path, thumbnailURL: current.thumbs.large,
+                                      fallbackThumbnailURL: current.thumbs.small, framingRequest: framingRequest,
                                       cropRatio: crop.ratio(for: layout.size), mirrored: mirrored,
                                       givesVerticalSwipesToShelf: true,
                                       imageBlurRadius: reduceTransparency ? 0 : progress * 19,
@@ -224,8 +229,9 @@ struct WallpaperDetailView: View {
                         Color.clear.frame(height: max(0, layout.travel - 1)).allowsHitTesting(false)
                         Color.clear.frame(height: 1).id(ScrollAnchor.related).allowsHitTesting(false)
                         Color.clear.frame(height: max(0, layout.headerEnd - 1)).allowsHitTesting(false)
-                        WallpaperRelatedShelf(origin: current, width: layout.size.width,
-                                              viewportHeight: layout.size.height, scrollSpace: scrollSpace,
+                        WallpaperRelatedShelf(origin: current, selectedPurity: relatedPurity,
+                                              width: layout.size.width, viewportHeight: layout.size.height,
+                                              scrollSpace: scrollSpace,
                                               isExpanded: scrollOffset > layout.travel - 50)
                             .frame(minHeight: layout.size.height - layout.headerEnd, alignment: .top)
                             .clipShape(WallpaperShelfClip(topInset: max(0, scrollOffset - layout.travel)))
@@ -843,6 +849,7 @@ private struct WallpaperShelfSnap: ScrollTargetBehavior {
 @MainActor
 private struct WallpaperRelatedShelf: View {
     let origin: Wallpaper
+    let selectedPurity: PurityFilter
     let width: CGFloat
     let viewportHeight: CGFloat
     let scrollSpace: Namespace.ID
@@ -859,8 +866,8 @@ private struct WallpaperRelatedShelf: View {
     private var originID: String { origin.id }
     private var request: FeedStore.Request? {
         guard !blocked.contains(originID) else { return nil }
-        return RelatedWallpaperPolicy.request(origin: origin, access: access.snapshot,
-                                              authorizationRevision: access.revision)
+        return RelatedWallpaperPolicy.request(origin: origin, selectedPurity: selectedPurity,
+                                              access: access.snapshot, authorizationRevision: access.revision)
     }
 
     private var results: [Wallpaper] {
@@ -897,10 +904,11 @@ private struct WallpaperRelatedShelf: View {
         .accessibilityLabel("相似壁纸")
         .accessibilityValue("\(results.count)")
         .accessibilityIdentifier("detail.related")
-        .task(id: "\(originID)|\(origin.purity)|\(access.revision)|\(blocked.contains(originID))") {
+        .task(id: "\(originID)|\(origin.purity)|\(selectedPurity.rawValue)|\(access.revision)|\(blocked.contains(originID))") {
             attempted = false
             guard let request else {
                 feed.clearForAccessChange()
+                attempted = true
                 return
             }
             await feed.loadIfNeeded(request)
@@ -930,7 +938,7 @@ private struct WallpaperRelatedShelf: View {
                         let item = items[placement.index]
                         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
                         NavigationLink {
-                            WallpaperDetailView(wallpaper: item)
+                            WallpaperDetailView(wallpaper: item, relatedPurity: selectedPurity)
                         } label: {
                             RemoteImage(url: item.thumbs.large, maxPixel: 800)
                                 .frame(width: CGFloat(placement.width), height: CGFloat(placement.height))

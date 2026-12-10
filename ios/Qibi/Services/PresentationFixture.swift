@@ -16,11 +16,11 @@ enum PresentationFixture {
     static let usesNonanimatedSearchReturn = ProcessInfo.processInfo.arguments.contains("--qibi-test-nonanimated-search-return")
     static let exercisesRelatedScope = ProcessInfo.processInfo.arguments.contains("--qibi-test-related-scope")
     static let exercisesHomeMotion = ProcessInfo.processInfo.arguments.contains("--qibi-test-home-motion")
+    static let exercisesPreviewProgress = enabled && ProcessInfo.processInfo.arguments.contains("--qibi-test-preview-progress")
     static let host = "qibi-ui-fixture.invalid"
     static let authorizedPreview = enabled && ProcessInfo.processInfo.arguments.contains("--qibi-test-authorized-preview")
-    static var authorizedRelatedPreview: Bool {
-        enabled && exercisesRelatedScope && ProcessInfo.processInfo.arguments.contains("--qibi-test-authorized-preview")
-    }
+    static var authorizedRelatedPreview: Bool { authorizedPreview && exercisesRelatedScope }
+    static let exercisesSafeRelatedScope = authorizedRelatedPreview && ProcessInfo.processInfo.arguments.contains("--qibi-test-safe-related-scope")
     // Sentinel for the offline URLProtocol only; this is not a Wallhaven credential.
     static let testCredential = "OfflinePreviewFixtureNotARealKey"
     private static let homeStarts = HomeStarts()
@@ -137,6 +137,48 @@ enum PresentationFixture {
         return (rows, meta)
     }
 
+    static func relatedScopePage(items: [URLQueryItem], header: String?) throws -> ([Wallpaper], [String: Any]) {
+        func value(_ name: String) -> String? {
+            let matches = items.filter { $0.name == name }
+            return matches.count == 1 ? matches[0].value : nil
+        }
+        guard let rawPage = value("page"), let page = Int(rawPage), (1...2).contains(page),
+              let sorting = value("sorting"), value("order") == "desc" else {
+            throw URLError(.badServerResponse)
+        }
+        let mask = value("purity")
+        let publicSafe = mask == "100" && header == nil
+        let explicitAll = !exercisesSafeRelatedScope && mask == "111" && header == testCredential
+        let queries = items.filter { $0.name == "q" }
+        guard queries.count <= 1, queries.allSatisfy({ $0.value != nil }) else {
+            throw URLError(.badServerResponse)
+        }
+        let query = queries.first?.value ?? ""
+        let pages: [[Int]]
+        switch (query, sorting) {
+        case ("", "date_added") where publicSafe:
+            // Home may start a public request before AccessStore restores the grant.
+            pages = [[1]]
+        case ("", "date_added") where explicitAll:
+            pages = [[1, 8001, 8002]]
+        case ("like:qa0001", "favorites") where exercisesSafeRelatedScope && publicSafe:
+            pages = [[1, 10], [11]]   // Source + safe-only related; page two must stay public too.
+        case ("like:qa0001", "favorites") where explicitAll:
+            pages = [[1, 0, 8001, 8002], [8003]]   // Same SFW origin; only selection changes the scope.
+        case ("like:qa0010", "favorites") where exercisesSafeRelatedScope && publicSafe:
+            pages = [[10, 20]]
+        case ("nature", "favorites") where publicSafe:
+            pages = [[30]]
+        case ("like:qa0030", "favorites") where publicSafe:
+            pages = [[30, 31]]
+        default:
+            throw URLError(.badServerResponse)
+        }
+        guard page <= pages.count else { throw URLError(.badServerResponse) }
+        return (pages[page - 1].map(wallpaper), ["current_page": page, "last_page": pages.count,
+            "per_page": pages[0].count, "total": pages.reduce(0) { $0 + $1.count }])
+    }
+
     static func authorizedRandomPage(mask: String, page: Int, seed: String?) throws -> ([Wallpaper], [String: Any]) {
         guard mask.count == 3, let bits = Int(mask, radix: 2), (1...7).contains(bits),
               (1...3).contains(page), let seed, seed.utf8.count == 6, Wallpaper.isValidID(seed),
@@ -167,6 +209,34 @@ enum PresentationFixture {
                          category: "general", purity: purity, fileSize: 1_200_000, fileType: "image/jpeg")
     }
 
+    /// Simulates finite download updates only; thumbnails still use image(for:) through the normal preview pipeline.
+    @MainActor static func progressPreview(for url: URL, onProgress: (@Sendable (Int) -> Void)?) async throws -> UIImage {
+        guard exercisesPreviewProgress, url.scheme == "https", url.host == host, url.path == "/original/qa0000.jpg" else {
+            throw ImagePipelineError.invalidImage
+        }
+        try Task.checkCancellation()
+        onProgress?(26)
+        try await Task.sleep(for: .seconds(8))   // Leave time for the loading AX frame and screenshot.
+        onProgress?(78)
+        try await Task.sleep(for: .seconds(5))
+        try Task.checkCancellation()
+
+        // qa0000's normal 300x400 thumbnail has warm horizontal bands. The synthetic
+        // HD frame is larger and cool-toned, so even the two screenshots show the swap.
+        let size = CGSize(width: 1200, height: 1600)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(red: 0.12, green: 0.45, blue: 0.84, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: 0.08, green: 0.67, blue: 0.92, alpha: 1).setFill()
+            for x in stride(from: 0, to: 1200, by: 240) {
+                context.fill(CGRect(x: CGFloat(x), y: 0, width: 120, height: size.height))
+            }
+        }
+    }
+
     @MainActor static func image(for url: URL) -> UIImage {
         let index = Int(url.deletingPathExtension().lastPathComponent.dropFirst(2)) ?? 0
         let size = index % 3 == 0 ? CGSize(width: 300, height: 400) : CGSize(width: 400, height: 250)
@@ -191,7 +261,7 @@ final class PresentationFixtureProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool {
         // In this opt-in mode intercept the entire fixture session. A mismatched
         // route or header fails locally instead of going out to the network.
-        if PresentationFixture.authorizedPreview { return true }
+        if PresentationFixture.authorizedPreview || PresentationFixture.exercisesPreviewProgress { return true }
         guard let url = request.url, url.host == "wallhaven.cc", request.httpMethod == "GET",
               request.value(forHTTPHeaderField: "X-API-Key") == nil else { return false }
         return url.path == "/api/v1/search" || url.path.hasPrefix("/api/v1/w/qa")
@@ -207,9 +277,11 @@ final class PresentationFixtureProtocol: URLProtocol {
             var delay: TimeInterval = 0
             let header = request.value(forHTTPHeaderField: "X-API-Key")
             let authorizedFixture = PresentationFixture.authorizedPreview
-            if authorizedFixture {
+            if authorizedFixture || PresentationFixture.exercisesPreviewProgress {
                 guard url.host == "wallhaven.cc", url.scheme == "https", request.httpMethod == "GET",
-                      header == nil || header == PresentationFixture.testCredential else { throw URLError(.badURL) }
+                      header == nil || (authorizedFixture && header == PresentationFixture.testCredential) else {
+                    throw URLError(.badURL)
+                }
             }
             if authorizedFixture && url.path == "/api/v1/settings" {
                 guard header != nil else { throw URLError(.badServerResponse) }
@@ -222,18 +294,9 @@ final class PresentationFixtureProtocol: URLProtocol {
                 let query = items.first(where: { $0.name == "q" })?.value ?? ""
                 let sorting = items.first(where: { $0.name == "sorting" })?.value ?? ""
                 let payload: ([Wallpaper], [String: Any])
-                if PresentationFixture.authorizedRelatedPreview && header == PresentationFixture.testCredential
-                    && query.hasPrefix("like:") {
-                    let mask = items.first(where: { $0.name == "purity" })?.value ?? ""
-                    let sorting = items.first(where: { $0.name == "sorting" })?.value ?? ""
-                    guard query == "like:qa8001", mask == "111", sorting == "favorites", page <= 2 else {
-                        throw URLError(.badServerResponse)
-                    }
-                    let rows = page == 1
-                        ? [PresentationFixture.wallpaper(0), PresentationFixture.wallpaper(8001),
-                           PresentationFixture.wallpaper(8002)]
-                        : [PresentationFixture.wallpaper(8003), PresentationFixture.wallpaper(2)]
-                    payload = (rows, ["current_page": page, "last_page": 2, "per_page": 3, "total": 5])
+                if PresentationFixture.authorizedRelatedPreview {
+                    // Do not fall through to the generic catalogue on a wrong mask, header, or route.
+                    payload = try PresentationFixture.relatedScopePage(items: items, header: header)
                 } else if authorizedFixture && header != nil && query.isEmpty && sorting == "random" {
                     let mask = items.first(where: { $0.name == "purity" })?.value ?? ""
                     let seed = items.first(where: { $0.name == "seed" })?.value

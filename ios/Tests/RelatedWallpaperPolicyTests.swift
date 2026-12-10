@@ -6,90 +6,139 @@ import Foundation
 final class RelatedWallpaperPolicyTests: XCTestCase {
     private let grant = APIAccess(apiKey: "QibiRelatedOfflineDummyKey0001", allowsSensitive: true)
 
-    func testGuestKeyOnlyAndConsentWithoutKeyRemainPublicSFW() throws {
+    func testNoGrantIntersectsEachSelectionWithPublicSFW() throws {
+        let safeSelections: Set<PurityFilter> = [.sfw, .sfwAndSketchy, .sfwAndNsfw, .all]
         for access in [APIAccess.publicOnly, APIAccess(apiKey: grant.apiKey),
                        APIAccess(allowsSensitive: true), APIAccess(apiKey: "", allowsSensitive: true)] {
             let revision = UUID()
-            let request = try XCTUnwrap(RelatedWallpaperPolicy.request(
-                origin: relatedWallpaper("aaaaaa"), access: access, authorizationRevision: revision))
-            XCTAssertEqual(request.query, "like:aaaaaa")
-            XCTAssertEqual(request.kind, .favorites)
-            XCTAssertEqual(request.filters, SearchFilters())
-            XCTAssertEqual(request.access, .publicOnly, "A public related request never needs the saved key")
-            XCTAssertEqual(request.authorizationRevision, revision)
+            for selection in PurityFilter.allCases {
+                let candidate = RelatedWallpaperPolicy.request(origin: relatedWallpaper("aaaaaa"),
+                    selectedPurity: selection, access: access, authorizationRevision: revision)
+                guard safeSelections.contains(selection) else {
+                    XCTAssertNil(candidate, "No SFW tier was selected: \(selection)")
+                    continue
+                }
+                let request = try XCTUnwrap(candidate)
+                XCTAssertEqual(request.query, "like:aaaaaa")
+                XCTAssertEqual(request.kind, .favorites)
+                XCTAssertEqual(request.filters, SearchFilters())
+                XCTAssertEqual(request.access, .publicOnly, "A public related request never needs the saved key")
+                XCTAssertEqual(request.authorizationRevision, revision)
+            }
             for purity in ["sketchy", "nsfw", "unknown", ""] {
                 XCTAssertNil(RelatedWallpaperPolicy.request(origin: relatedWallpaper("aaaaaa", purity),
-                    access: access, authorizationRevision: revision))
+                    selectedPurity: .all, access: access, authorizationRevision: revision))
             }
         }
     }
 
-    func testExistingGrantSearchesAllKnownTiersForEveryAuthorizedOrigin() throws {
-        for originPurity in ["sfw", "sketchy", "nsfw", "SKETCHY"] {
-            let request = try XCTUnwrap(RelatedWallpaperPolicy.request(
-                origin: relatedWallpaper("aaaaaa", originPurity), access: grant,
-                authorizationRevision: UUID()))
+    func testGrantPreservesEachOfTheSevenSelectedMasks() throws {
+        let choices: [(purity: PurityFilter, wire: String, visibleIDs: [String])] = [
+            (.sfw, "100", ["bbbbbb"]),
+            (.sketchyOnly, "010", ["cccccc"]),
+            (.sfwAndSketchy, "110", ["bbbbbb", "cccccc"]),
+            (.nsfw, "001", ["dddddd"]),
+            (.all, "111", ["bbbbbb", "cccccc", "dddddd"]),
+            (.sfwAndNsfw, "101", ["bbbbbb", "dddddd"]),
+            (.sketchyAndNsfw, "011", ["cccccc", "dddddd"])
+        ]
+        XCTAssertEqual(Set(choices.map { $0.purity }), Set(PurityFilter.allCases))
+        let origin = relatedWallpaper("aaaaaa")
+        let rows = [relatedWallpaper("bbbbbb"), relatedWallpaper("cccccc", "SKETCHY"),
+                    relatedWallpaper("dddddd", "nsfw"), relatedWallpaper("eeeeee", "unknown")]
+        let revision = UUID()
+        for (selection, wire, visibleIDs) in choices {
+            let request = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: origin,
+                selectedPurity: selection, access: grant, authorizationRevision: revision))
             XCTAssertEqual(request.query, "like:aaaaaa")
             XCTAssertEqual(request.kind, .favorites)
-            XCTAssertEqual(request.filters, SearchFilters(purity: .all))
-            XCTAssertEqual(request.access, grant)
-            XCTAssertEqual(request.filters.purity.apiValue, "111")
-            for purity in ["sfw", "sketchy", "nsfw"] { XCTAssertTrue(request.filters.purity.includes(purity)) }
-            XCTAssertFalse(request.filters.purity.includes("unknown"))
+            XCTAssertEqual(request.filters, SearchFilters(purity: selection))
+            XCTAssertEqual(request.access, selection == .sfw ? .publicOnly : grant)
+            XCTAssertEqual(request.authorizationRevision, revision)
+            let visible = RelatedWallpaperPolicy.visibleWallpapers(rows, originID: origin.id,
+                request: request, access: grant, isBlocked: { _ in false })
+            XCTAssertEqual(visible.map(\.id), visibleIDs)
             let url = try WallhavenAPI.buildSearchURL(query: request.query, kind: request.kind,
                 filters: request.filters, page: 2)
             let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
             XCTAssertEqual(items.first { $0.name == "q" }?.value, "like:aaaaaa")
-            XCTAssertEqual(items.first { $0.name == "purity" }?.value, "111")
+            XCTAssertEqual(items.first { $0.name == "purity" }?.value, wire)
             XCTAssertEqual(items.first { $0.name == "page" }?.value, "2")
             XCTAssertFalse(items.contains { $0.name.lowercased().contains("key") })
         }
-        XCTAssertNil(RelatedWallpaperPolicy.request(origin: relatedWallpaper("aaaaaa", "unknown"),
-            access: grant, authorizationRevision: UUID()))
     }
 
-    func testVisibleRowsRejectSelfDuplicatesBlockedUnknownAndRevokedAccess() throws {
+    func testAuthorizedSensitiveFavoriteCanOpenWithPublicSFWSuggestions() throws {
+        let origin = relatedWallpaper("aaaaaa", "nsfw")
+        XCTAssertTrue(grant.canView(origin))
+        let request = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: origin,
+            selectedPurity: .sfw, access: grant, authorizationRevision: UUID()))
+        XCTAssertEqual(request.filters.purity, .sfw)
+        XCTAssertEqual(request.access, .publicOnly)
+    }
+
+    func testNestedRequestKeepsInheritedSelectionRatherThanChildTierOrFullGrant() throws {
+        let revision = UUID()
+        let parent = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: relatedWallpaper("aaaaaa"),
+            selectedPurity: .sfwAndNsfw, access: grant, authorizationRevision: revision))
+        let item = relatedWallpaper("bbbbbb", "nsfw")
+        let nested = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: item,
+            selectedPurity: parent.filters.purity, access: grant, authorizationRevision: revision))
+        XCTAssertEqual(nested.query, "like:bbbbbb")
+        XCTAssertEqual(nested.filters.purity, .sfwAndNsfw)
+        XCTAssertEqual(nested.access, grant)
+        XCTAssertEqual(nested.authorizationRevision, revision)
+    }
+
+    func testVisibleRowsRejectSelfDuplicatesBlockedMismatchedUnknownAndRevokedAccess() throws {
         let request = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: relatedWallpaper("aaaaaa", "sketchy"),
-            access: grant, authorizationRevision: UUID()))
+            selectedPurity: .sfwAndSketchy, access: grant, authorizationRevision: UUID()))
         let rows = [relatedWallpaper("aaaaaa", "sketchy"), relatedWallpaper("bbbbbb"),
                     relatedWallpaper("cccccc", "sketchy"), relatedWallpaper("cccccc", "sketchy"),
                     relatedWallpaper("dddddd", "nsfw"), relatedWallpaper("eeeeee", "unknown"),
                     relatedWallpaper("ffffff")]
         let visible = RelatedWallpaperPolicy.visibleWallpapers(rows, originID: "aaaaaa", request: request,
             access: grant, isBlocked: { $0 == "ffffff" })
-        XCTAssertEqual(visible.map(\.id), ["bbbbbb", "cccccc", "dddddd"])
+        XCTAssertEqual(visible.map(\.id), ["bbbbbb", "cccccc"])
         let revoked = RelatedWallpaperPolicy.visibleWallpapers(rows, originID: "aaaaaa", request: request,
             access: .publicOnly, isBlocked: { $0 == "ffffff" })
         XCTAssertEqual(revoked.map(\.id), ["bbbbbb"])
     }
 
     func testInvalidSourceAndReplacementRevisionCannotReuseOldRequest() throws {
-        XCTAssertNil(RelatedWallpaperPolicy.request(origin: relatedWallpaper("bad/id"), access: grant,
-            authorizationRevision: UUID()))
+        let revision = UUID()
+        for source in [relatedWallpaper("bad/id"), relatedWallpaper("aaaaaa", "unknown")] {
+            XCTAssertNil(RelatedWallpaperPolicy.request(origin: source, selectedPurity: .all,
+                access: grant, authorizationRevision: revision))
+        }
         let origin = relatedWallpaper("aaaaaa", "sketchy")
-        let first = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: origin, access: grant,
-            authorizationRevision: UUID()))
-        let replacement = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: origin, access: grant,
-            authorizationRevision: UUID()))
+        let first = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: origin, selectedPurity: .sfwAndSketchy,
+            access: grant, authorizationRevision: revision))
+        let replacement = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: origin, selectedPurity: .sfwAndSketchy,
+            access: grant, authorizationRevision: UUID()))
         XCTAssertNotEqual(first, replacement)
+        let differentMask = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: origin, selectedPurity: .sketchyOnly,
+            access: grant, authorizationRevision: revision))
+        XCTAssertNotEqual(first, differentMask)
     }
 
-    func testSelfDuplicateAndBlockedOnlyPagesStillAdvanceToUsefulPage() async throws {
+    func testPublicSFWPaginationSurvivesHiddenPagesAndReentryWithGrant() async throws {
         let api = RelatedFixtureAPI(pages: [
-            .success(relatedPage([relatedWallpaper("aaaaaa", "sketchy")], 1, last: 3)),
-            .success(relatedPage([relatedWallpaper("aaaaaa", "sketchy"), relatedWallpaper("bbbbbb")], 2, last: 3)),
-            .success(relatedPage([relatedWallpaper("bbbbbb"), relatedWallpaper("cccccc", "nsfw"),
-                                  relatedWallpaper("dddddd", "sketchy"), relatedWallpaper("eeeeee")], 3, last: 3))
+            .success(relatedPage([relatedWallpaper("aaaaaa")], 1, last: 3)),
+            .success(relatedPage([relatedWallpaper("aaaaaa"), relatedWallpaper("bbbbbb")], 2, last: 3)),
+            .success(relatedPage([relatedWallpaper("bbbbbb"), relatedWallpaper("cccccc"),
+                                  relatedWallpaper("dddddd"), relatedWallpaper("eeeeee")], 3, last: 3))
         ])
         let store = FeedStore(api: api)
-        let request = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: relatedWallpaper("aaaaaa", "sketchy"),
-            access: grant, authorizationRevision: UUID()))
+        let request = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: relatedWallpaper("aaaaaa"),
+            selectedPurity: .sfw, access: grant, authorizationRevision: UUID()))
         await store.loadIfNeeded(request)
         func visible() -> [Wallpaper] {
             RelatedWallpaperPolicy.visibleWallpapers(store.wallpapers, originID: "aaaaaa", request: request,
                 access: grant, isBlocked: { $0 == "bbbbbb" })
         }
         for revision in 1...2 {
+            await store.loadIfNeeded(request)
             XCTAssertTrue(visible().isEmpty)
             XCTAssertEqual(store.pageRevision, revision)
             XCTAssertEqual(RelatedWallpaperPolicy.nextPageTrigger(pageRevision: store.pageRevision,
@@ -103,7 +152,7 @@ final class RelatedWallpaperPolicyTests: XCTestCase {
             hasMore: store.hasMore, hasError: false, attempted: true, isExpanded: true, nearFooter: true))
         let calls = await api.recorded()
         XCTAssertEqual(calls.map(\.page), [1, 2, 3])
-        XCTAssertTrue(calls.allSatisfy { $0.query == request.query && $0.filters.purity == .all && $0.access == grant })
+        XCTAssertTrue(calls.allSatisfy { $0.query == "like:aaaaaa" && $0.filters.purity == .sfw && $0.access == .publicOnly })
     }
 
     func testFailureRetriesSamePageAndOldAuthorizationIsDiscarded() async throws {
@@ -114,7 +163,7 @@ final class RelatedWallpaperPolicyTests: XCTestCase {
         ])
         let store = FeedStore(api: api)
         let request = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: relatedWallpaper("aaaaaa", "sketchy"),
-            access: grant, authorizationRevision: UUID()))
+            selectedPurity: .sketchyAndNsfw, access: grant, authorizationRevision: UUID()))
         await store.reload(request)
         await store.loadMore()
         XCTAssertEqual(store.apiError, .timedOut)
@@ -124,20 +173,32 @@ final class RelatedWallpaperPolicyTests: XCTestCase {
         XCTAssertEqual(store.wallpapers.map(\.id), ["bbbbbb", "cccccc"])
         let calls = await api.recorded()
         XCTAssertEqual(calls.map(\.page), [1, 2, 2])
+        XCTAssertTrue(calls.allSatisfy { $0.query == "like:aaaaaa" && $0.filters.purity == .sketchyAndNsfw && $0.access == grant })
         store.discardStaleAuthorization(keeping: UUID())
         XCTAssertTrue(store.wallpapers.isEmpty)
         XCTAssertFalse(store.matches(request))
     }
 
-    func testFeedStillRejectsUnknownPurityEvenForFullGrant() async throws {
-        let api = RelatedFixtureAPI(pages: [.success(relatedPage([relatedWallpaper("bbbbbb", "unknown")], 1))])
-        let store = FeedStore(api: api)
-        let request = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: relatedWallpaper("aaaaaa", "nsfw"),
-            access: grant, authorizationRevision: UUID()))
-        await store.reload(request)
-        XCTAssertEqual(store.apiError, .unsafeContent)
-        XCTAssertTrue(store.wallpapers.isEmpty)
-        XCTAssertEqual(store.pageRevision, 0)
+    func testFeedRejectsUnknownAndOutOfMaskRowsEvenWithFullGrant() async throws {
+        let cases: [(PurityFilter, String, String)] = [
+            (.sfw, "sfw", "sketchy"),
+            (.sfw, "sfw", "nsfw"),
+            (.sketchyOnly, "sketchy", "sfw"),
+            (.sfwAndNsfw, "nsfw", "sketchy"),
+            (.all, "nsfw", "unknown")
+        ]
+        for (selection, allowed, forbidden) in cases {
+            let api = RelatedFixtureAPI(pages: [.success(relatedPage([
+                relatedWallpaper("bbbbbb", allowed), relatedWallpaper("cccccc", forbidden)
+            ], 1))])
+            let store = FeedStore(api: api)
+            let request = try XCTUnwrap(RelatedWallpaperPolicy.request(origin: relatedWallpaper("aaaaaa", allowed),
+                selectedPurity: selection, access: grant, authorizationRevision: UUID()))
+            await store.reload(request)
+            XCTAssertEqual(store.apiError, .unsafeContent, "\(selection) must reject \(forbidden)")
+            XCTAssertTrue(store.wallpapers.isEmpty)
+            XCTAssertEqual(store.pageRevision, 0)
+        }
     }
 }
 

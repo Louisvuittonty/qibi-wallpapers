@@ -61,21 +61,26 @@ private struct CollectionBrowsingBody: View {
                                  access: filters.purity.requiresSensitiveAccess ? access.snapshot : .publicOnly,
                                  authorizationRevision: access.revision)
     }
-    private var visible: [Wallpaper] {
-        guard isCurrent, feed.matches(request) else { return [] }
+    private func visible(for selection: FeedStore.Request) -> [Wallpaper] {
+        guard isCurrent, feed.matches(selection) else { return [] }
+        let policy = access.snapshot
         return feed.wallpapers.filter {
-            access.snapshot.canView($0) && effectiveFilters.purity.includes($0.purity)
+            policy.canView($0) && selection.filters.purity.includes($0.purity)
         }
     }
 
     var body: some View {
+        // Use one request snapshot for both the rows and their detail links.
+        let selection = request
+        let wallpapers = visible(for: selection)
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     Color.clear.frame(height: 0).id("collection.top").accessibilityHidden(true)
                     notices
-                    WallpaperFeedResults(feed: feed, wallpapers: visible, reload: refresh, paginate: paginate,
-                                         awaitingFirstPage: !feed.matches(request),
+                    WallpaperFeedResults(feed: feed, wallpapers: wallpapers, reload: refresh, paginate: paginate,
+                                         relatedPurity: selection.filters.purity,
+                                         awaitingFirstPage: !feed.matches(selection),
                                          automaticPagination: isActive && session.canPrefetch,
                                          resumesPagination: style == .search)
                         .padding(.bottom, 24)
@@ -93,9 +98,9 @@ private struct CollectionBrowsingBody: View {
             }
             .scrollClipDisabled()
             .accessibilityIdentifier("collection.screen")
-            .accessibilityValue("\(visible.count)")
+            .accessibilityValue("\(wallpapers.count)")
             .qibiBrowseTopBar { header }
-            .onChange(of: request) { _, _ in
+            .onChange(of: selection) { _, _ in
                 session.viewport.offset = 0
                 scroll.scrollTo("collection.top", anchor: .top)
             }
@@ -118,7 +123,7 @@ private struct CollectionBrowsingBody: View {
             }
         }
         .environment(\.qibiImageRetryEpoch, imageRetryEpoch)
-        .task(id: request) { await activate() }
+        .task(id: selection) { await activate() }
         .refreshable {
             imageRetryEpoch &+= 1
             await refresh()

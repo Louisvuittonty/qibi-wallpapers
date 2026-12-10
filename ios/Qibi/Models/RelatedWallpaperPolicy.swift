@@ -1,16 +1,18 @@
 import Foundation
 
 /// Related is the official like: catalogue, not a tag-based fallback or a hot subset.
-/// Its scope is the current grant, not the source wallpaper's single purity tier.
-/// Guest/key-only sessions remain public SFW; only an existing sensitive grant widens it.
+/// Its scope is the mask chosen in the source view, bounded by the current grant.
 enum RelatedWallpaperPolicy {
-    static func request(origin: Wallpaper, access: APIAccess,
+    static func request(origin: Wallpaper, selectedPurity: PurityFilter, access: APIAccess,
                         authorizationRevision: UUID) -> FeedStore.Request? {
         guard Wallpaper.isValidID(origin.id), access.canView(origin) else { return nil }
-        let filters = SearchFilters(purity: access.canAccessSensitive ? .all : .sfw)
+        // Without a grant the intersection is either SFW or empty. Never replace
+        // a sensitive-only selection with SFW, nor send a key for a public query.
+        guard access.canAccessSensitive || selectedPurity.includes(.sfw) else { return nil }
+        let purity: PurityFilter = access.canAccessSensitive ? selectedPurity : .sfw
         return FeedStore.Request(query: "like:\(origin.id)", kind: .favorites,
-                                 filters: filters,
-                                 access: filters.purity.requiresSensitiveAccess ? access : .publicOnly,
+                                 filters: SearchFilters(purity: purity),
+                                 access: purity.requiresSensitiveAccess ? access : .publicOnly,
                                  authorizationRevision: authorizationRevision)
     }
 
