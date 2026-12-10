@@ -10,6 +10,7 @@ enum PresentationFixture {
     static let exercisesFeedContinuity = ProcessInfo.processInfo.arguments.contains("--qibi-test-feed-continuity")
     static let exercisesHomePager = ProcessInfo.processInfo.arguments.contains("--qibi-test-home-pager")
     static let exercisesSearchReturn = ProcessInfo.processInfo.arguments.contains("--qibi-test-search-return")
+    static let exercisesFavoritesBatch = enabled && ProcessInfo.processInfo.arguments.contains("--qibi-test-favorites-batch")
     // Observe lifecycle without changing the search data, page timing, or masks.
     static let observesSearchReturn = exercisesSearchReturn || ProcessInfo.processInfo.arguments.contains("--qibi-test-search-lifecycle")
     static let usesNonanimatedSearchReturn = ProcessInfo.processInfo.arguments.contains("--qibi-test-nonanimated-search-return")
@@ -25,7 +26,8 @@ enum PresentationFixture {
     private static let homeStarts = HomeStarts()
 
     @MainActor private final class FixtureKeyStore: APIKeySecureStore {
-        private var key: String? = testCredential
+        private var key: String?
+        init(key: String? = testCredential) { self.key = key }
         func readKey() -> String? { key }
         func saveKey(_ key: String) { self.key = key }
         func deleteKey() { key = nil }
@@ -35,6 +37,30 @@ enum PresentationFixture {
         let grant = RememberedAccess(keyFingerprint: APIKeyFingerprint.make(for: testCredential),
                                      isKeyVerified: true, sensitiveConsent: true)
         return AccessStore(secureStore: FixtureKeyStore(), preferences: MemoryAccessPreferences(rememberedAccess: grant))
+    }
+
+    @MainActor static func guestAccessStore() -> AccessStore {
+        AccessStore(secureStore: FixtureKeyStore(key: nil), preferences: MemoryAccessPreferences())
+    }
+
+    @MainActor static func favoriteBatchStore() -> FavoritesStore {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("QibiFavoritesBatch-\(UUID().uuidString).json")
+        let store = FavoritesStore(fileURL: file)
+        let grant = APIAccess(apiKey: testCredential, allowsSensitive: true)
+        for index in [8002, 8001, 2] { store.toggle(wallpaper(index), access: grant) }
+        return store
+    }
+
+    @MainActor static func favoriteBatchOriginal(for url: URL) throws -> URL {
+        guard ["qa0002", "qa8001", "qa8002"].contains(url.deletingPathExtension().lastPathComponent),
+              url.path.hasPrefix("/original/"), let jpeg = image(for: url).jpegData(compressionQuality: 0.88) else {
+            throw ImagePipelineError.invalidImage
+        }
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString)-\(url.lastPathComponent)")
+        try jpeg.write(to: file, options: .atomic)
+        return file
     }
 
     static func purity(of index: Int) -> String {
@@ -237,7 +263,7 @@ final class PresentationFixtureProtocol: URLProtocol {
             } else if url.path.hasPrefix("/api/v1/w/qa"), let index = Int(url.lastPathComponent.dropFirst(2)) {
                 if authorizedFixture && (8001...8003).contains(index) {
                     guard header == PresentationFixture.testCredential else { throw URLError(.userAuthenticationRequired) }
-                    delay = 12
+                    delay = PresentationFixture.exercisesFavoritesBatch ? 0 : 12
                     let rating = index == 8003 ? "unknown" : PresentationFixture.purity(of: index)
                     data = try encoder.encode(["data": PresentationFixture.wallpaper(index, purity: rating)])
                 } else {

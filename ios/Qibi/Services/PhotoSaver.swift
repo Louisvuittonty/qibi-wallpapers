@@ -11,7 +11,7 @@ final class PhotoSaver: ObservableObject {
 
     /// Call only in direct response to a user's save action. No library read access is requested.
     @discardableResult
-    func save(_ wallpaper: Wallpaper) async -> Bool {
+    func save(_ wallpaper: Wallpaper, whileAllowed: @MainActor () -> Bool = { true }) async -> Bool {
         guard !isSaving else { return false }
         isSaving = true
         message = "正在准备保存…"
@@ -19,6 +19,7 @@ final class PhotoSaver: ObservableObject {
 
         do {
             try Task.checkCancellation()
+            guard whileAllowed() else { throw CancellationError() }
             if Int64(wallpaper.fileSize) > ImagePipeline.maximumDownloadBytes {
                 throw ImagePipelineError.tooLarge
             }
@@ -33,6 +34,7 @@ final class PhotoSaver: ObservableObject {
                 status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
             }
             try Task.checkCancellation()
+            guard whileAllowed() else { throw CancellationError() }
             guard status == .authorized || status == .limited else {
                 if status == .restricted {
                     message = "系统限制了照片添加权限，暂时无法保存到相册。"
@@ -46,6 +48,8 @@ final class PhotoSaver: ObservableObject {
             let file = try await ImagePipeline.downloadOriginal(from: wallpaper.path)
             defer { try? FileManager.default.removeItem(at: file) }
             try Task.checkCancellation()
+            // A batch can lose its content grant while awaiting the network.
+            guard whileAllowed() else { throw CancellationError() }
             message = "正在写入系统相册…"
             // Photos reads the original encoded file; do not replace this with UIImage decoding.
             // Keep the file until completion. A committed Photos transaction cannot be cancelled.

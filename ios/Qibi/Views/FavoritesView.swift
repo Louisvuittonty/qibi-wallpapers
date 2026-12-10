@@ -11,7 +11,13 @@ struct FavoritesView: View {
     @State private var searchDraft = ""
     @State private var showsSearch = false
     @State private var showsLocalInfo = false
+    private struct BatchSaveRequest {
+        let wallpapers: [Wallpaper]
+        let accessRevision: UUID
+    }
+
     @State private var confirmsBatchSave = false
+    @State private var batchSaveRequest: BatchSaveRequest?
     @State private var batchTask: Task<Void, Never>?
     @State private var batchStatus: String?
 
@@ -34,7 +40,6 @@ struct FavoritesView: View {
     var body: some View {
         let available = visible
         let results = filtered(available)
-        let batch = available.filter(\.isSFW)
         return ScrollView {
             LazyVStack(spacing: 0) {
                 if results.isEmpty {
@@ -53,7 +58,7 @@ struct FavoritesView: View {
             .padding(.bottom, 100)
         }
         .scrollClipDisabled()
-        .qibiBrowseTopBar { header(count: available.count, canSave: !batch.isEmpty) }
+        .qibiBrowseTopBar { header(count: available.count, canSave: !available.isEmpty) }
         .background { QibiCanvas() }
         .navigationTitle("收藏")
         .toolbar(.hidden, for: .navigationBar)
@@ -66,11 +71,14 @@ struct FavoritesView: View {
             Button("清除筛选") { search = "" }
             Button("取消", role: .cancel) { }
         }
-        .confirmationDialog("保存到相册", isPresented: $confirmsBatchSave, titleVisibility: .visible) {
-            Button("保存 \(batch.count) 张") { saveBatch(batch) }
-            Button("取消", role: .cancel) { }
-        } message: {
-            Text("将本机收藏的 \(batch.count) 张安全壁纸逐张保存到相册。其他分级仍可逐张保存。")
+        .alert("保存到相册", isPresented: $confirmsBatchSave, presenting: batchSaveRequest) { request in
+            Button("取消", role: .cancel) { batchSaveRequest = nil }
+            Button("保存") {
+                batchSaveRequest = nil
+                saveBatch(request)
+            }
+        } message: { request in
+            Text("你有 \(request.wallpapers.count) 张收藏壁纸，要保存到相册吗？")
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let batchStatus {
@@ -91,11 +99,15 @@ struct FavoritesView: View {
         }
         .onDisappear { batchTask?.cancel() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { batchTask?.cancel() } }
-        .onChange(of: access.revision) { _, _ in batchTask?.cancel() }
+        .onChange(of: access.revision) { _, _ in
+            confirmsBatchSave = false
+            batchSaveRequest = nil
+            batchTask?.cancel()
+        }
         .onChange(of: blocked.ids) { previous, current in
             guard batchTask != nil else { return }
             let added = current.subtracting(previous)
-            if favorites.wallpapers.contains(where: { $0.isSFW && added.contains($0.id.lowercased()) }) {
+            if favorites.wallpapers.contains(where: { added.contains($0.id.lowercased()) }) {
                 batchTask?.cancel()
             }
         }
@@ -163,7 +175,7 @@ struct FavoritesView: View {
                     .accessibilityHint("查看本机说明，或恢复已屏蔽的壁纸")
                     .accessibilityIdentifier("favorites.localInfo")
                 Spacer()
-                Button { confirmsBatchSave = true } label: { headerIcon("square.and.arrow.down.on.square") }
+                Button { confirmBatchSave() } label: { headerIcon("square.and.arrow.down.on.square") }
                     .disabled(!canSave || batchTask != nil)
                     .accessibilityLabel("保存收藏到相册")
                     .accessibilityIdentifier("favorites.saveAll")
@@ -194,23 +206,52 @@ struct FavoritesView: View {
         }
     }
 
-    private func saveBatch(_ batch: [Wallpaper]) {
-        guard batchTask == nil, !batch.isEmpty else { return }
+    private func confirmBatchSave() {
+        let wallpapers = visible
+        guard batchTask == nil, !wallpapers.isEmpty else { return }
+        batchSaveRequest = BatchSaveRequest(wallpapers: wallpapers, accessRevision: access.revision)
+        confirmsBatchSave = true
+    }
+
+    private func maySave(_ wallpaper: Wallpaper, revision: UUID) -> Bool {
+        !Task.isCancelled && access.revision == revision && access.snapshot.canView(wallpaper) &&
+            !blocked.contains(wallpaper.id)
+    }
+
+    private func saveBatch(_ request: BatchSaveRequest) {
+        guard batchTask == nil, access.revision == request.accessRevision, !request.wallpapers.isEmpty else { return }
         batchTask = Task { @MainActor in
             defer { batchTask = nil }
             var saved = 0
-            for item in batch {
-                guard !Task.isCancelled, item.isSFW, access.snapshot.canView(item), !blocked.contains(item.id) else { break }
-                batchStatus = "正在保存 \(saved + 1) / \(batch.count)"
-                guard await photoSaver.save(item) else { break }
+            var failure: String?
+            let count = request.wallpapers.count
+            for item in request.wallpapers {
+                guard maySave(item, revision: request.accessRevision) else { break }
+                batchStatus = "正在保存 \(saved + 1) / \(count)"
+                let original: Wallpaper
+                do {
+                    // As with single-image viewing, verify a restricted favorite with
+                    // the current account before downloading its original.
+                    original = item.isSFW ? item : try await WallhavenAPI.shared.detail(id: item.id, access: access.snapshot)
+                } catch {
+                    guard !Task.isCancelled, access.revision == request.accessRevision else { break }
+                    let apiError = error as? WallhavenAPIError
+                    failure = apiError?.errorDescription ?? "暂时无法验证这张壁纸的访问权限。"
+                    access.reportAuthorizationFailure(apiError, for: request.accessRevision)
+                    break
+                }
+                guard await photoSaver.save(original, whileAllowed: { maySave(original, revision: request.accessRevision) }) else {
+                    failure = photoSaver.message
+                    break
+                }
                 saved += 1
             }
-            if saved == batch.count {
+            if saved == count {
                 batchStatus = "已保存 \(saved) 张到相册。"
             } else if Task.isCancelled {
                 batchStatus = "已取消，\(saved) 张已保存。"
             } else {
-                batchStatus = "已保存 \(saved) 张。\(photoSaver.message ?? "未完成全部保存。")"
+                batchStatus = "已保存 \(saved) 张。\(failure ?? "未完成全部保存。")"
             }
         }
     }

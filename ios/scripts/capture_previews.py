@@ -16,6 +16,10 @@ import hashlib
 import struct
 
 EVIDENCE = {
+    'favorites-save': {
+        'testFavoritesSaveAllUsesCenteredAlertAndWritesThreeRatings': ('favorites-save-confirmation', 'favorites-save-complete'),
+        'testFavoritesSaveKeepsLocalInfoAndExcludesLockedRatings': ('favorites-local-info-preserved', 'favorites-save-guest'),
+    },
     'home-motion': {'testHomeGridAndSortCapsuleMoveBeforeRelease': ('home-motion-geometry', 'home-motion-restored')},
     'search-return': {'testSearchKeepsResultsAcrossHomeAndFavorites': (
         'search-return-before', 'search-return-home-grid', 'search-return-home',

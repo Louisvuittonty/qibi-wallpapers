@@ -1109,6 +1109,60 @@ final class HomeNavigationUITests: XCTestCase {
         try requireFullDock(in: app)
     }
 
+    func testFavoritesSaveAllUsesCenteredAlertAndWritesThreeRatings() throws {
+        let app = launch(preferences: ["-appearance": "2"], extraArguments: [
+            "--qibi-test-presentation", "--qibi-test-favorites-batch", "--qibi-test-authorized-preview",
+        ])
+        try tap(tab(.favorites, in: app), "Favorites with all three authorized ratings")
+        for wallpaper in ["qa0002", "qa8001", "qa8002"] {
+            try visible(app.buttons["wallpaper.\(wallpaper)"].firstMatch, "authorized favorite \(wallpaper)")
+        }
+        let download = app.buttons["favorites.saveAll"].firstMatch
+        let alert = app.alerts.firstMatch
+        let completed = app.staticTexts["已保存 3 张到相册。"].firstMatch
+        try tap(download, "batch download")
+        try visible(alert.staticTexts["保存到相册"].firstMatch, "native alert title")
+        try visible(alert.staticTexts["你有 3 张收藏壁纸，要保存到相册吗？"].firstMatch, "all three eligible favorites")
+        let cancel = alert.buttons["取消"].firstMatch
+        let save = alert.buttons["保存"].firstMatch
+        try ready(cancel, "cancel button in the alert")
+        try ready(save, "save button in the alert")
+        XCTAssertLessThan(cancel.frame.midX, save.frame.midX)
+        XCTAssertEqual(cancel.frame.midY, save.frame.midY, accuracy: 6)
+        XCTAssertLessThan(abs(cancel.frame.midY - app.frame.midY), app.frame.height * 0.22,
+                          "Use a centered modal alert, not a bottom action sheet")
+        attach("favorites-save-confirmation", in: app)
+        try tap(cancel, "cancel the first confirmation")
+        try expect("Cancelling closes the alert without starting a write") { !alert.exists }
+        XCTAssertFalse(id("favorites.saveStatus", in: app).exists)
+        try tap(download, "reopen batch confirmation")
+        try tap(save, "save all three originals in one action")
+        // Only an acknowledged PhotoKit write advances each item in the real batch.
+        try visible(completed, "three successful Photos writes", timeout: 90)
+        attach("favorites-save-complete", in: app)
+    }
+
+    func testFavoritesSaveKeepsLocalInfoAndExcludesLockedRatings() throws {
+        let app = launch(preferences: ["-appearance": "2"], extraArguments: [
+            "--qibi-test-presentation", "--qibi-test-favorites-batch",
+        ])
+        try tap(tab(.favorites, in: app), "Favorites without restricted access")
+        try visible(app.buttons["wallpaper.qa0002"].firstMatch, "visible public favorite")
+        XCTAssertFalse(app.buttons["wallpaper.qa8001"].exists)
+        XCTAssertFalse(app.buttons["wallpaper.qa8002"].exists)
+        try tap(app.buttons["favorites.localInfo"].firstMatch, "unchanged upper-left local info")
+        try visible(app.staticTexts["收藏仅保存在此设备上。栖壁不会将收藏上传或同步到 iCloud。"].firstMatch,
+                    "unchanged local favorites information")
+        attach("favorites-local-info-preserved", in: app)
+        try tap(app.navigationBars.buttons["完成"].firstMatch, "close the local favorites sheet")
+        try tap(app.buttons["favorites.saveAll"].firstMatch, "download available favorites")
+        let alert = app.alerts.firstMatch
+        try visible(alert.staticTexts["你有 1 张收藏壁纸，要保存到相册吗？"].firstMatch, "exclude two inaccessible favorites")
+        attach("favorites-save-guest", in: app)
+        try tap(alert.buttons["取消"].firstMatch, "dismiss without writing")
+        XCTAssertFalse(id("favorites.saveStatus", in: app).exists)
+    }
+
     func testSettingsTabShowsAppearanceAndReturnsHome() throws {
         let app = launch()
         let settings = tab(.settings, in: app)

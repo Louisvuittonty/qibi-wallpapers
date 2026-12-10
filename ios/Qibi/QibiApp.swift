@@ -25,13 +25,21 @@ enum QibiRootTab: Int, CaseIterable {
 
 @main
 struct QibiApp: App {
-    @StateObject private var favorites = FavoritesStore()
+    @StateObject private var favorites = QibiApp.makeFavoritesStore()
     @StateObject private var access = QibiApp.makeAccessStore()
     @AppStorage("appearance") private var appearance = 0
+
+    @MainActor private static func makeFavoritesStore() -> FavoritesStore {
+        #if DEBUG && targetEnvironment(simulator)
+        if PresentationFixture.exercisesFavoritesBatch { return PresentationFixture.favoriteBatchStore() }
+        #endif
+        return FavoritesStore()
+    }
 
     @MainActor private static func makeAccessStore() -> AccessStore {
         #if DEBUG && targetEnvironment(simulator)
         if PresentationFixture.authorizedPreview { return PresentationFixture.authorizedAccessStore() }
+        if PresentationFixture.exercisesFavoritesBatch { return PresentationFixture.guestAccessStore() }
         #endif
         return AccessStore()
     }

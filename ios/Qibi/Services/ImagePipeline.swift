@@ -66,6 +66,12 @@ actor ImagePipeline {
     /// Ownership of this temporary file passes to the caller, who must remove it.
     static func downloadOriginal(from url: URL) async throws -> URL {
         guard isSecureImageURL(url) else { throw ImagePipelineError.insecureURL }
+        #if DEBUG && targetEnvironment(simulator)
+        if PresentationFixture.exercisesFavoritesBatch, url.host == PresentationFixture.host {
+            try Task.checkCancellation()
+            return try await PresentationFixture.favoriteBatchOriginal(for: url)
+        }
+        #endif
         let file = try await BoundedImageDownload(url: url).start()
         if Task.isCancelled {
             try? FileManager.default.removeItem(at: file)

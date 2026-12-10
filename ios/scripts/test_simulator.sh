@@ -37,6 +37,8 @@ GROUPS = {
     'feed-return': (540, 300, (UI + 'testReturningFromSearchKeepsTheSameHomePageAndViewport',)),
     'home-motion': (440, 235, (UI + 'testHomeGridAndSortCapsuleMoveBeforeRelease',)),
     'search-return': (650, 420, (UI + 'testSearchKeepsResultsAcrossHomeAndFavorites',)),
+    'favorites-save': (680, 260, (UI + 'testFavoritesSaveAllUsesCenteredAlertAndWritesThreeRatings',
+                               UI + 'testFavoritesSaveKeepsLocalInfoAndExcludesLockedRatings')),
     'home-pager': (650, 400, (UI + 'testHomeWarmSwipesKeepBothFeedsAndViewports',)),
     'search-header': (540, 300, (UI + 'testManualSearchAndSuggestionUseOneMatchingHeader',)),
     'search-edge': (650, 420, (UI + 'testSearchEdgeBackClearsOnlyAfterCompletedReturn',)),
@@ -56,7 +58,7 @@ GROUPS = {
 }
 # Authorization remains an alias for existing local callers, not a duplicate in all.
 GROUPS['authorization'] = GROUPS['purity-ui']
-VISUAL = {'home-scroll', 'home-dark', 'home-startup', 'feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'preview-transition', 'random-auth', 'home-pager', 'home-motion', 'search-return', 'search-header', 'search-edge', 'search-lifecycle', 'related-scope', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
+VISUAL = {'favorites-save', 'home-scroll', 'home-dark', 'home-startup', 'feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'preview-transition', 'random-auth', 'home-pager', 'home-motion', 'search-return', 'search-header', 'search-edge', 'search-lifecycle', 'related-scope', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
 args = sys.argv[1:] or ['all']
 previews = args == ['all', '--previews']
 if not previews and args != ['all'] and (any(x not in GROUPS for x in args) or len(set(args)) != len(args)):
@@ -267,6 +269,10 @@ try:
     sim(360, 'simulator-boot.log', 'bootstatus', udid, '-b')
 
     for index, group in enumerate(queue):
+        if group == 'favorites-save':
+            # Only this job's disposable simulator; allow add-only PhotoKit writes.
+            sim(45, 'favorites-install.log', 'install', udid, derived / 'Build/Products/Debug-iphonesimulator/Qibi.app')
+            sim(30, 'favorites-photos-permission.log', 'privacy', udid, 'grant', 'photos-add', 'io.github.louisvuittonty.qibi')
         seconds, allowance, methods = GROUPS[group]
         identifiers = methods
         result, out = bundle(group), attachments(group)
