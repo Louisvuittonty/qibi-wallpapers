@@ -510,6 +510,208 @@ final class HomeNavigationUITests: XCTestCase {
                                          "nonanimated": nonanimated, "rounds": rounds])
     }
 
+    func testSearchDetailShortcutAndImageOnlyTapPreserveZoom() throws {
+        let app = launch(preferences: ["-discover.sort": "latest", "-appearance": "1", "-search.history": "[]"],
+                         extraArguments: ["--qibi-test-presentation", "--qibi-test-search-return",
+                                          "--qibi-test-search-detail-actions"])
+        let back = app.buttons["detail.back"].firstMatch
+        let shortcut = app.buttons["detail.backToSearch"].firstMatch
+        let info = app.buttons["detail.info"].firstMatch
+        let save = app.buttons["detail.save"].firstMatch
+        let handle = app.buttons["detail.relatedHandle"].firstMatch
+        let gallery = app.scrollViews["detail.galleryScroll"].firstMatch
+        let preview = id("detail.preview", in: app)
+        let statusBar = app.statusBars.firstMatch
+        let hiddenTargets = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier IN %@ OR identifier BEGINSWITH %@",
+            ["detail.back", "detail.backToSearch", "detail.metadata", "detail.info", "detail.more", "detail.save",
+             "detail.favorite", "detail.actionBar", "detail.zoom", "detail.flip", "detail.crop", "detail.tools",
+             "detail.relatedHandle", "detail.related", "detail.relatedMore", "detail.relatedRetry"], "detail.related."))
+
+        func zoomRatio(_ target: Double, _ reason: String) throws -> Double {
+            var ratio: Double?
+            try expect("\(reason): detail.preview must report zoom/fill near \(target)") {
+                guard preview.exists else { return false }
+                let value = preview.value
+                ratio = (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap { Double($0) }
+                return ratio.map { abs($0 - target) <= 0.025 } ?? false
+            }
+            return try XCTUnwrap(ratio)
+        }
+        func assertChromeRestored() throws {
+            try expect("Header, save and related handle remain usable in chrome mode") {
+                back.isHittable && shortcut.isHittable && info.isHittable && save.isHittable && handle.isHittable
+            }
+        }
+        func assertImageOnly() throws {
+            try expect("Image-only must expose no header, photo controls, or related shelf/cards in AX") {
+                !hiddenTargets.firstMatch.exists
+            }
+        }
+        func assertSamePreviewFrame(as before: CGRect) {
+            let after = preview.frame
+            XCTAssertEqual(after.minX, before.minX, accuracy: 3, "Chrome must not shift the image horizontally")
+            XCTAssertEqual(after.minY, before.minY, accuracy: 3, "Chrome must not shift the image vertically")
+            XCTAssertEqual(after.width, before.width, accuracy: 3)
+            XCTAssertEqual(after.height, before.height, accuracy: 3)
+        }
+
+        let home = app.scrollViews["home.wallpaperScroll"].firstMatch
+        try tap(home.buttons["wallpaper.qa0000"].firstMatch, "open a Home fixture artwork")
+        try ready(back, "ordinary detail back on Home")
+        XCTAssertFalse(shortcut.exists, "The Search shortcut is not a Home artwork action")
+        try tap(back, "return to Home")
+
+        let entry = app.scrollViews["search.screen"].firstMatch
+        let field = id("search.field", in: app)
+        let results = app.scrollViews["collection.screen"].firstMatch
+        let resultBack = app.buttons["collection.back"].firstMatch
+        let title = app.staticTexts["collection.title"].firstMatch
+        let requests = app.staticTexts["collection.requestProof"].firstMatch
+        try tap(searchTab(in: app), "open native Search")
+        try tap(entry.buttons["search.suggestion.nature"].firstMatch, "submit the nature suggestion")
+        try ready(results.buttons["wallpaper.qa0500"].firstMatch, "first nature result page")
+        let card = results.buttons["wallpaper.qa0513"].firstMatch
+        try scrollToNewFixtureCard("qa0513", in: results, reason: "browse to an artwork on the second result page")
+        try visible(requests, "offline search request trace")
+        let originalRequests = requests.label
+        let originalCardFrame = card.frame
+        XCTAssertEqual(title.label, "“nature” 的搜索结果")
+        try tap(card, "open the browsed Search artwork")
+        try assertChromeRestored()
+        let backFrame = back.frame, shortcutFrame = shortcut.frame, infoFrame = info.frame
+        XCTAssertEqual(backFrame.midY, shortcutFrame.midY, accuracy: 4, "Both back controls are on the same header row")
+        XCTAssertEqual(shortcutFrame.midY, infoFrame.midY, accuracy: 4)
+        XCTAssertLessThan(backFrame.midX, shortcutFrame.midX, "The shortcut follows the ordinary back button")
+        XCTAssertLessThanOrEqual(backFrame.maxX, shortcutFrame.minX + 2, "Back controls have separate tap targets")
+        XCTAssertLessThanOrEqual(shortcutFrame.minX - backFrame.maxX, 24, "The two back controls are adjacent")
+
+        try tap(handle, "expand the related shelf while chrome is visible")
+        try ready(app.buttons["detail.related.qa0100"].firstMatch, "a real tappable synthetic related card")
+        gallery.swipeDown(velocity: .fast)
+        try assertChromeRestored()
+        let cover = try zoomRatio(1, "the loaded artwork starts at cover")
+        let coverFrame = preview.frame
+        XCTAssertFalse(coverFrame.isEmpty, "The loaded artwork has a visible viewport")
+        let statusWasExposed = statusBar.exists
+        let statusBounds = statusWasExposed ? statusBar.frame : .zero
+        let statusFrame = statusBounds.isEmpty || statusBounds.isInfinite ? nil : statusBounds
+        attach("search-detail-actions-visible", in: app)
+
+        // Touch the artwork itself, away from overlay targets. Keep the point fixed
+        // in the viewport even when the enlarged UIImageView extends beyond it.
+        let artwork = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.43))
+        artwork.tap()
+        try assertImageOnly()
+        let swipeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.75))
+        swipeStart.press(forDuration: 0.02, thenDragTo: artwork, withVelocity: .fast, thenHoldForDuration: 0)
+        try assertImageOnly()
+        let hiddenCover = try zoomRatio(cover, "hiding chrome and swiping cannot move to the shelf or change zoom")
+        assertSamePreviewFrame(as: coverFrame)
+        let hiddenCoverFrame = preview.frame
+        XCTAssertEqual(statusBar.exists, statusWasExposed, "Image-only must not change system status-bar visibility")
+        if let statusFrame { XCTAssertEqual(statusBar.frame, statusFrame, "The system status bar stays in place") }
+        attach("search-detail-actions-image-only", in: app)
+
+        artwork.tap()
+        try assertChromeRestored()
+        _ = try zoomRatio(cover, "a single tap restores chrome without zooming")
+        artwork.doubleTap()
+        let visibleZoom = try zoomRatio(2.5, "double tapping restored chrome magnifies the artwork")
+        try assertChromeRestored()
+        let visibleZoomFrame = preview.frame
+        artwork.tap()
+        try assertImageOnly()
+        _ = try zoomRatio(visibleZoom, "hiding chrome preserves non-default zoom")
+        assertSamePreviewFrame(as: visibleZoomFrame)
+        artwork.doubleTap()
+        let hiddenZoomReset = try zoomRatio(1, "double tapping in image-only returns to cover")
+        try assertImageOnly()
+        artwork.doubleTap()
+        let hiddenZoom = try zoomRatio(2.5, "double tapping in image-only also magnifies")
+        try assertImageOnly()
+        let hiddenZoomFrame = preview.frame
+        artwork.tap()
+        try assertChromeRestored()
+        let restoredZoom = try zoomRatio(hiddenZoom, "restoring chrome preserves non-default zoom")
+        assertSamePreviewFrame(as: hiddenZoomFrame)
+
+        try tap(back, "ordinary back returns only to the result list")
+        try ready(resultBack, "retained Search result header")
+        try expect("Ordinary back restores the same result viewport without a new scroll gesture") {
+            guard card.isHittable else { return false }
+            let frame = card.frame
+            return abs(frame.midX - originalCardFrame.midX) <= 4 && abs(frame.midY - originalCardFrame.midY) <= 12
+        }
+        XCTAssertEqual(title.label, "“nature” 的搜索结果")
+        XCTAssertFalse(field.isHittable, "Ordinary back does not open the Search landing")
+        let retainedCardFrame = card.frame
+        let retainedRequests = requests.label
+        XCTAssertEqual(retainedRequests, originalRequests, "Ordinary back must not make another Search request")
+
+        func assertLanding(after term: String) throws {
+            try ready(field, "restored native Search field")
+            try ready(entry.buttons["search.history.\(term)"].firstMatch, "Search landing retains \(term) in history")
+            try ready(entry.buttons["search.suggestion.video games"].firstMatch, "Search landing still shows suggestions")
+            try expect("Shortcut clears the committed query without clearing history") {
+                ["", "搜索", "Search"].contains(field.value as? String ?? "")
+            }
+            XCTAssertFalse(back.exists, "Detail must be popped")
+            XCTAssertFalse(results.exists, "Shortcut must also pop the result list")
+            XCTAssertFalse(resultBack.exists)
+            let routeProof = app.staticTexts["search.stateProof"].firstMatch
+            try expect("Both routes clear only after the actual landing") {
+                routeProof.label.hasPrefix("route=0;retained=0;search=1;")
+            }
+            let events = app.staticTexts["search.returnProof"].firstMatch.label
+            XCTAssertTrue(events.contains("completed[detail-shortcut,removed=1,valid=1,rows="))
+            XCTAssertTrue(events.hasSuffix("];finalized"))
+            XCTAssertFalse(app.keyboards.firstMatch.exists, "Landing is not automatically focused")
+            XCTAssertFalse(app.buttons["search.submit"].firstMatch.exists, "No fallback Search entry")
+            let window = app.windows.element(boundBy: 0)
+            let bounds = window.frame
+            let editors = flatten(try window.snapshot()).filter {
+                ($0.elementType == .searchField || $0.elementType == .textField) &&
+                    $0.frame.width > 30 && $0.frame.height > 18 && bounds.contains($0.frame)
+            }
+            XCTAssertEqual(editors.count, 1, "Only one visible Search editor on the genuine landing")
+            XCTAssertGreaterThan(field.frame.midY, bounds.midY, "The native field is in the bottom dock")
+        }
+
+        try tap(card, "reopen the same artwork from retained results")
+        try tap(shortcut, "double chevron returns directly to the Search landing")
+        try assertLanding(after: "nature")
+        attach("search-detail-actions-landing", in: app)
+        attachJSON("search-detail-actions-geometry", [
+            "source": "offline synthetic wallpapers; preview value is zoomScale / fillScale",
+            "back": rect(backFrame), "backToSearch": rect(shortcutFrame), "info": rect(infoFrame),
+            "previewCover": rect(coverFrame), "previewCoverImageOnly": rect(hiddenCoverFrame),
+            "zoomRatios": ["cover": cover, "imageOnlyCover": hiddenCover, "visibleDoubleTap": visibleZoom,
+                           "imageOnlyDoubleTapReset": hiddenZoomReset,
+                           "imageOnlyDoubleTap": hiddenZoom, "restored": restoredZoom],
+            "statusBarAX": statusFrame.map { rect($0) } ?? [:],
+            "visualReview": "Compare the full-screen PNGs for the system status bar and artwork framing.",
+            "resultBefore": rect(originalCardFrame), "resultAfterOrdinaryBack": rect(retainedCardFrame),
+            "requestsBefore": originalRequests, "requestsAfterOrdinaryBack": retainedRequests
+        ])
+
+        // Submit a different term with the real keyboard to prove the landing is
+        // editable (rather than a stale rendering), then exercise its shortcut too.
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        try visible(keyboard, "native typing after the direct return")
+        field.typeText("cos")
+        try expect("A new term replaces the empty draft") { field.value as? String == "cos" }
+        try tap(keyboard.buttons.matching(NSPredicate(format: "label IN %@", ["搜索", "Search", "search"])).firstMatch,
+                "submit a fresh term using the keyboard Search key")
+        try ready(resultBack, "fresh result route after using the shortcut")
+        XCTAssertEqual(title.label, "“cos” 的搜索结果")
+        try tap(results.buttons["wallpaper.qa0000"].firstMatch, "open a fresh Search artwork")
+        try tap(shortcut, "direct Search return is reusable for the new artwork")
+        try assertLanding(after: "cos")
+        XCTAssertTrue(entry.buttons["search.history.nature"].firstMatch.isHittable, "Both submitted terms remain in history")
+    }
+
     func testSearchEdgeBackClearsOnlyAfterCompletedReturn() throws {
         let app = launch(preferences: ["-appearance": "1", "-search.history": "[]"],
                          extraArguments: ["--qibi-test-presentation", "--qibi-test-search-return"])

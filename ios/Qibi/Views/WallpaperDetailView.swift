@@ -4,6 +4,7 @@ import SwiftUI
 struct WallpaperDetailView: View {
     let wallpaper: Wallpaper
     private let relatedPurity: PurityFilter
+    private let returnToSearch: (() -> Void)?
     @EnvironmentObject var favorites: FavoritesStore
     @EnvironmentObject private var access: AccessStore
     @ObservedObject private var blocked = BlockedWallpaperStore.shared
@@ -30,6 +31,7 @@ struct WallpaperDetailView: View {
     @State private var tagDestination: WallpaperTag?
     @State private var framingRequest = 0
     @State private var previewReady = false
+    @State private var imageOnly = false
     @State private var mirrored = false
     @State private var crop: PreviewCrop = .original
     @State private var previewDim = 0.0
@@ -58,9 +60,10 @@ struct WallpaperDetailView: View {
     private let accent = Color(red: 0.38, green: 0.72, blue: 0.60)
     private let background = Color(red: 0.045, green: 0.055, blue: 0.055)
 
-    init(wallpaper: Wallpaper, relatedPurity: PurityFilter = .sfw) {
+    init(wallpaper: Wallpaper, relatedPurity: PurityFilter = .sfw, returnToSearch: (() -> Void)? = nil) {
         self.wallpaper = wallpaper
         self.relatedPurity = relatedPurity
+        self.returnToSearch = returnToSearch
     }
 
     private var detailedWallpaper: Wallpaper? {
@@ -106,7 +109,7 @@ struct WallpaperDetailView: View {
                 background.ignoresSafeArea()
                 if canDisplay {
                     gallery(layout)
-                    if scrollOffset < 108 {
+                    if !imageOnly && scrollOffset < 108 {
                         photoControls
                             .padding(.horizontal, WallpaperPreviewChrome.inset)
                             .padding(.bottom, layout.railInset)
@@ -134,16 +137,19 @@ struct WallpaperDetailView: View {
                         .onTapGesture { closePanel() }
                         .accessibilityHidden(true)
                 }
-                header
-                    .background {
-                        GeometryReader { chrome in
-                            Color.clear.onChange(of: chrome.size.height, initial: true) { _, height in
-                                if height > 0 { headerHeight = height }
+                if !imageOnly {
+                    header
+                        .background {
+                            GeometryReader { chrome in
+                                Color.clear.onChange(of: chrome.size.height, initial: true) { _, height in
+                                    if height > 0 { headerHeight = height }
+                                }
                             }
                         }
-                    }
-                    .padding(.horizontal, WallpaperPreviewChrome.inset)
-                    .padding(.top, WallpaperPreviewChrome.headerInset)
+                        .padding(.horizontal, WallpaperPreviewChrome.inset)
+                        .padding(.top, WallpaperPreviewChrome.headerInset)
+                        .transition(.opacity)
+                }
                 if canDisplay, let panel { floatingPanel(panel, layout: layout) }
             }
         }
@@ -184,7 +190,10 @@ struct WallpaperDetailView: View {
             panel = nil
             tagDestination = nil
         }
-        .onChange(of: current.path) { _, _ in previewReady = false }
+        .onChange(of: current.path) { _, _ in
+            previewReady = false
+            imageOnly = false
+        }
         .onChange(of: canDisplay) { _, visible in
             if !visible {
                 confirmsReport = false
@@ -192,6 +201,7 @@ struct WallpaperDetailView: View {
                 saveTask?.cancel()
                 panel = nil
                 previewReady = false
+                imageOnly = false
                 scrollOffset = 0
             }
         }
@@ -199,16 +209,17 @@ struct WallpaperDetailView: View {
     }
 
     private func gallery(_ layout: WallpaperPreviewLayout) -> some View {
-        let progress = min(1, max(0, scrollOffset) / max(100, layout.travel * 0.55))
+        let progress = imageOnly ? 0 : min(1, max(0, scrollOffset) / max(100, layout.travel * 0.55))
         return ScrollViewReader { reader in
             ScrollView {
                 ZStack(alignment: .top) {
                     ZoomableImageView(url: current.path, thumbnailURL: current.thumbs.large,
                                       fallbackThumbnailURL: current.thumbs.small, framingRequest: framingRequest,
                                       cropRatio: crop.ratio(for: layout.size), mirrored: mirrored,
-                                      givesVerticalSwipesToShelf: true,
+                                      givesVerticalSwipesToShelf: !imageOnly,
                                       imageBlurRadius: reduceTransparency ? 0 : progress * 19,
-                                      showsStatus: scrollOffset < 24 && panel == nil) { previewReady = $0 }
+                                      showsStatus: !imageOnly && scrollOffset < 24 && panel == nil,
+                                      onSingleTap: returnToSearch == nil ? nil : toggleImageOnly) { previewReady = $0 }
                         .id(current.path)
                         .overlay {
                             Color.black.opacity(previewDim)
@@ -246,6 +257,9 @@ struct WallpaperDetailView: View {
                                     .offset(y: -14)
                                 }
                             }
+                            .opacity(imageOnly ? 0 : 1)
+                            .allowsHitTesting(!imageOnly)
+                            .accessibilityHidden(imageOnly)
                     }
                 }
                 .background {
@@ -259,6 +273,7 @@ struct WallpaperDetailView: View {
             .coordinateSpace(name: scrollSpace)
             .contentMargins(.vertical, 0, for: .scrollContent)
             .scrollIndicators(.hidden)
+            .scrollDisabled(imageOnly)
             .scrollTargetBehavior(WallpaperShelfSnap(travel: layout.travel))
             .accessibilityIdentifier("detail.galleryScroll")
             .accessibilityAction(named: Text("返回壁纸预览")) {
@@ -312,7 +327,17 @@ struct WallpaperDetailView: View {
     }
 
     private func leave() {
-        if panel != nil { closePanel() } else { dismiss() }
+        if imageOnly { toggleImageOnly() }
+        else if panel != nil { closePanel() }
+        else { dismiss() }
+    }
+
+    private func toggleImageOnly() {
+        guard returnToSearch != nil, canDisplay, panel == nil, previewReady,
+              imageOnly || abs(scrollOffset) < 24 else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            imageOnly.toggle()
+        }
     }
 
     private func togglePanel(_ selected: Panel) {
@@ -329,19 +354,36 @@ struct WallpaperDetailView: View {
     private var header: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                backButton
+                backControls
                 if canDisplay { metadata.fixedSize(horizontal: true, vertical: false) }
                 Spacer(minLength: 0)
                 if canDisplay { headerActions }
             }
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    backButton
+                    backControls
                     Spacer(minLength: 0)
                     if canDisplay { headerActions }
                 }
                 if canDisplay { metadata }
             }
+        }
+    }
+
+    @ViewBuilder private var backControls: some View {
+        if let returnToSearch {
+            HStack(spacing: 6) {
+                backButton
+                Button(action: returnToSearch) {
+                    WallpaperPreviewChrome.icon("chevron.left.2")
+                }
+                .buttonStyle(.plain)
+                .wallpaperPreviewGlass(interactive: true)
+                .accessibilityLabel("直接返回搜索页")
+                .accessibilityIdentifier("detail.backToSearch")
+            }
+        } else {
+            backButton
         }
     }
 

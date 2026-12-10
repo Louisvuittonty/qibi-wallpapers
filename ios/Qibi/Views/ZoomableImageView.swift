@@ -44,6 +44,7 @@ struct ZoomableImageView: View {
     let givesVerticalSwipesToShelf: Bool
     let imageBlurRadius: CGFloat
     let showsStatus: Bool
+    let onSingleTap: (() -> Void)?
     let onImageReady: (Bool) -> Void
     @State private var image: UIImage?
     @State private var errorMessage: String?
@@ -54,7 +55,8 @@ struct ZoomableImageView: View {
 
     init(url: URL, thumbnailURL: URL, fallbackThumbnailURL: URL, maxPixel: CGFloat = 3200,
          framingRequest: Int, cropRatio: CGFloat?, mirrored: Bool, givesVerticalSwipesToShelf: Bool,
-         imageBlurRadius: CGFloat, showsStatus: Bool, onImageReady: @escaping (Bool) -> Void) {
+         imageBlurRadius: CGFloat, showsStatus: Bool, onSingleTap: (() -> Void)? = nil,
+         onImageReady: @escaping (Bool) -> Void) {
         self.url = url
         self.thumbnailURL = thumbnailURL
         self.fallbackThumbnailURL = fallbackThumbnailURL
@@ -65,6 +67,7 @@ struct ZoomableImageView: View {
         self.givesVerticalSwipesToShelf = givesVerticalSwipesToShelf
         self.imageBlurRadius = imageBlurRadius
         self.showsStatus = showsStatus
+        self.onSingleTap = onSingleTap
         self.onImageReady = onImageReady
     }
 
@@ -76,7 +79,8 @@ struct ZoomableImageView: View {
                 if let image {
                     ZoomScrollContainer(image: image, framingRequest: framingRequest,
                                         cropRatio: cropRatio, mirrored: mirrored,
-                                        givesVerticalSwipesToShelf: givesVerticalSwipesToShelf)
+                                        givesVerticalSwipesToShelf: givesVerticalSwipesToShelf,
+                                        onSingleTap: onSingleTap)
                         .blur(radius: imageBlurRadius, opaque: false)
                 } else if isLoading {
                     WallpaperPreviewThumbnail(primary: thumbnailURL, fallback: fallbackThumbnailURL,
@@ -196,6 +200,7 @@ private struct ZoomScrollContainer: UIViewRepresentable {
     let cropRatio: CGFloat?
     let mirrored: Bool
     let givesVerticalSwipesToShelf: Bool
+    let onSingleTap: (() -> Void)?
 
     func makeUIView(context: Context) -> WallpaperZoomScrollView {
         let view = WallpaperZoomScrollView(frame: .zero, framingRequest: framingRequest)
@@ -211,6 +216,7 @@ private struct ZoomScrollContainer: UIViewRepresentable {
     private func configure(_ view: WallpaperZoomScrollView) {
         view.givesVerticalSwipesToShelf = givesVerticalSwipesToShelf
         view.setImage(image, cropRatio: cropRatio, mirrored: mirrored)
+        view.onSingleTap = onSingleTap
     }
 
     static func dismantleUIView(_ uiView: WallpaperZoomScrollView, coordinator: ()) {
@@ -228,7 +234,24 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
     private var lastLayoutSize = CGSize.zero
     private var fillScale: CGFloat = 1
     private var lastFramingRequest: Int
+    private lazy var singleTap = UITapGestureRecognizer(target: self, action: #selector(singleTapped(_:)))
     var givesVerticalSwipesToShelf = false
+    var onSingleTap: (() -> Void)? {
+        didSet {
+            let enabled = onSingleTap != nil
+            guard singleTap.isEnabled != enabled else { return }
+            singleTap.isEnabled = enabled
+            var actions = imageView.accessibilityCustomActions ?? []
+            let name = "切换纯图片模式"
+            if enabled {
+                actions.append(UIAccessibilityCustomAction(name: name, target: self,
+                                                           selector: #selector(qibiAccessibilityToggleImageOnly)))
+            } else {
+                actions.removeAll { $0.name == name }
+            }
+            imageView.accessibilityCustomActions = actions
+        }
+    }
 
     init(frame: CGRect, framingRequest: Int) {
         lastFramingRequest = framingRequest
@@ -258,6 +281,11 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
         addGestureRecognizer(doubleTap)
+        // Do not briefly toggle the chrome on the first tap of a zoom gesture.
+        singleTap.require(toFail: doubleTap)
+        singleTap.cancelsTouchesInView = false
+        singleTap.isEnabled = false
+        addGestureRecognizer(singleTap)
     }
 
     required init?(coder: NSCoder) { fatalError("仅支持代码创建视图") }
@@ -342,6 +370,7 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
         } else {
             centerImage()
         }
+        reportZoomForTest()
     }
 
     private func centerImage() {
@@ -352,7 +381,23 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerImage() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        centerImage()
+        reportZoomForTest()
+    }
+
+    private func reportZoomForTest() {
+        #if DEBUG && targetEnvironment(simulator)
+        guard Self.reportsSearchDetailZoom, fillScale > 0 else { return }
+        let value = String(format: "%.3f", Double(zoomScale / fillScale))
+        if imageView.accessibilityValue != value { imageView.accessibilityValue = value }
+        #endif
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private static let reportsSearchDetailZoom = PresentationFixture.enabled &&
+        ProcessInfo.processInfo.arguments.contains("--qibi-test-search-detail-actions")
+    #endif
 
     private func zoom(around point: CGPoint, to scale: CGFloat) {
         guard bounds.width > 0, bounds.height > 0 else { return }
@@ -394,6 +439,17 @@ private final class WallpaperZoomScrollView: UIScrollView, UIScrollViewDelegate 
         } else {
             zoom(around: point, to: min(maximumZoomScale, fillScale * 2.5))
         }
+    }
+
+    @objc private func singleTapped(_ gesture: UITapGestureRecognizer) {
+        guard imageView.image != nil, imageView.bounds.contains(gesture.location(in: imageView)) else { return }
+        onSingleTap?()
+    }
+
+    @objc private func qibiAccessibilityToggleImageOnly() -> Bool {
+        guard let onSingleTap else { return false }
+        onSingleTap()
+        return true
     }
 
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {

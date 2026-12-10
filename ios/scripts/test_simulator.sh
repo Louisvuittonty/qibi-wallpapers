@@ -41,6 +41,7 @@ GROUPS = {
                                UI + 'testFavoritesSaveKeepsLocalInfoAndExcludesLockedRatings')),
     'home-pager': (650, 400, (UI + 'testHomeWarmSwipesKeepBothFeedsAndViewports',)),
     'search-header': (540, 300, (UI + 'testManualSearchAndSuggestionUseOneMatchingHeader',)),
+    'search-detail-actions': (660, 420, (UI + 'testSearchDetailShortcutAndImageOnlyTapPreserveZoom',)),
     'search-edge': (650, 420, (UI + 'testSearchEdgeBackClearsOnlyAfterCompletedReturn',)),
     'search-lifecycle': (900, 400, (UI + 'testRepeatedButtonReturnsRestoreNativeSearchDock', UI + 'testNonanimatedButtonReturnsRestoreNativeSearchDock')),
     'related-scope': (660, 300, (UI + 'testAuthorizedRelatedScopeIncludesOtherPurityTiers',
@@ -60,7 +61,7 @@ GROUPS = {
 }
 # Authorization remains an alias for existing local callers, not a duplicate in all.
 GROUPS['authorization'] = GROUPS['purity-ui']
-VISUAL = {'preview-progress', 'favorites-save', 'home-scroll', 'home-dark', 'home-startup', 'feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'preview-transition', 'random-auth', 'home-pager', 'home-motion', 'search-return', 'search-header', 'search-edge', 'search-lifecycle', 'related-scope', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
+VISUAL = {'search-detail-actions', 'preview-progress', 'favorites-save', 'home-scroll', 'home-dark', 'home-startup', 'feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'preview-transition', 'random-auth', 'home-pager', 'home-motion', 'search-return', 'search-header', 'search-edge', 'search-lifecycle', 'related-scope', 'filters', 'purity-ui', 'collection-purity', 'home-controls', 'search', 'detail', 'navigation', 'authorization'}
 args = sys.argv[1:] or ['all']
 previews = args == ['all', '--previews']
 if not previews and args != ['all'] and (any(x not in GROUPS for x in args) or len(set(args)) != len(args)):

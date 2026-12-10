@@ -214,3 +214,65 @@ struct SearchInteractiveBack: UIViewControllerRepresentable {
         }
     }
 }
+
+/// A detail shortcut removes two routes in one UIKit pop. The covered results
+/// controller need not disappear a second time, so observe the actual landing.
+@MainActor
+struct SearchLandingReturnCompletion: UIViewControllerRepresentable {
+    let requestedID: () -> UUID?
+    let onLanded: (UUID) -> Void
+
+    func makeUIViewController(context: Context) -> Marker {
+        let marker = Marker()
+        updateUIViewController(marker, context: context)
+        return marker
+    }
+
+    func updateUIViewController(_ controller: Marker, context: Context) {
+        controller.requestedID = requestedID
+        controller.onLanded = onLanded
+    }
+
+    final class Marker: UIViewController {
+        var requestedID: () -> UUID? = { nil }
+        var onLanded: (UUID) -> Void = { _ in }
+        private var reportedID: UUID?
+
+        override func loadView() {
+            view = UIView(frame: .zero)
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            guard let id = requestedID(), let navigation = navigationController,
+                  let landing = owner(in: navigation),
+                  let transition = navigation.transitionCoordinator ?? transitionCoordinator,
+                  transition.viewController(forKey: .to) === landing else { return }
+            transition.animate(alongsideTransition: nil) { [weak self] context in
+                if !context.isCancelled { self?.reportAtRoot(id) }
+            }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            if let id = requestedID() { reportAtRoot(id) }
+        }
+
+        private func reportAtRoot(_ id: UUID) {
+            guard id != reportedID, requestedID() == id,
+                  isViewLoaded, view.window != nil, let navigation = navigationController,
+                  let landing = owner(in: navigation), navigation.viewControllers.count == 1,
+                  navigation.topViewController === landing else { return }
+            reportedID = id
+            onLanded(id)
+        }
+
+        private func owner(in navigation: UINavigationController) -> UIViewController? {
+            var owner: UIViewController = self
+            while let parent = owner.parent, parent !== navigation { owner = parent }
+            return owner === self ? nil : owner
+        }
+    }
+}

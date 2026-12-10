@@ -266,6 +266,7 @@ struct WallpaperFeedResults: View {
     var awaitingFirstPage = false
     var automaticPagination = true
     var resumesPagination = false
+    var searchResultID: UUID? = nil
 
     var body: some View {
         // Both Home and WallpaperCollectionView pass their access-filtered results here.
@@ -305,7 +306,7 @@ struct WallpaperFeedResults: View {
                 }
             } else {
                 WallpaperGrid(wallpapers: visible, openWallpaper: openWallpaper, fixedWidth: fixedGridWidth,
-                              relatedPurity: relatedPurity)
+                              searchResultID: searchResultID, relatedPurity: relatedPurity)
                 if let message = feed.errorMessage {
                     InlineNotice(message: message).padding(.horizontal, 10)
                 }

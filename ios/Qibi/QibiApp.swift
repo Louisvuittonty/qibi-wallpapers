@@ -199,7 +199,7 @@ private struct RootView: View {
         .toolbar(.hidden, for: .tabBar)
     }
 
-    private var searchNavigationPath: Binding<[UUID]> {
+    private var searchNavigationPath: Binding<[SearchResultRoute]> {
         Binding(get: { searchNavigation.path }, set: { path in
             // Keep the result/feed alive until the actual UIKit completion. The
             // dock can preview the landing independently of this path mutation.
@@ -210,32 +210,55 @@ private struct RootView: View {
     private func searchStack(usesNativeDock: Bool) -> some View {
         NavigationStack(path: searchNavigationPath) {
             searchLanding(usesNativeDock: usesNativeDock)
-                .navigationDestination(for: UUID.self) { resultID in
-                    if let result = searchResult, result.id == resultID,
-                       result.authorizationRevision == access.revision {
-                        WallpaperCollectionView(title: result.query, query: result.query, style: .search,
-                                                session: result, isActive: showsSearch, backFromSearch: closeSearchResults)
-                            .background {
-                                SearchInteractiveBack(isActive: showsSearch,
-                                                      returnRequested: { [navigation = searchNavigation] in
-                                                          navigation.result?.id == resultID && navigation.path.isEmpty
-                                                      }) { didPop, source in
-                                    searchReturnFinished(resultID, didPop: didPop, source: source)
-                                } onInteractiveDockChange: { visible in
-                                    if usesNativeDock { previewNativeSearchDock(visible, for: resultID) }
-                                }
-                                .frame(width: 0, height: 0)
-                            }
-                            .safeAreaInset(edge: .bottom, spacing: 0) {
-                                if !usesNativeDock { floatingDock }
-                            }
-                            .id(result.id)
-                    }
+                .background {
+                    SearchLandingReturnCompletion(requestedID: { [navigation = searchNavigation] in
+                        navigation.path.isEmpty ? navigation.shortcutReturnID : nil
+                    }, onLanded: completeSearchShortcut)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+                }
+                .navigationDestination(for: SearchResultRoute.self) { route in
+                    searchDestination(route, usesNativeDock: usesNativeDock)
                 }
                 .toolbar(.hidden, for: .navigationBar)
                 .toolbar(usesNativeDock ? .automatic : .hidden, for: .tabBar)
         }
         .id(access.revision)
+    }
+
+    @ViewBuilder private func searchDestination(_ route: SearchResultRoute, usesNativeDock: Bool) -> some View {
+        switch route {
+        case .results(let resultID):
+            if let result = searchResult, result.id == resultID,
+               result.authorizationRevision == access.revision {
+                WallpaperCollectionView(title: result.query, query: result.query, style: .search,
+                                        session: result, isActive: showsSearch, backFromSearch: closeSearchResults)
+                    .background {
+                        SearchInteractiveBack(isActive: showsSearch,
+                                              returnRequested: { [navigation = searchNavigation] in
+                                                  navigation.result?.id == resultID && navigation.path.isEmpty
+                                                      && navigation.shortcutReturnID == nil
+                                              }) { didPop, source in
+                            guard searchNavigation.shortcutReturnID == nil else { return }
+                            searchReturnFinished(resultID, didPop: didPop, source: source)
+                        } onInteractiveDockChange: { visible in
+                            if usesNativeDock { previewNativeSearchDock(visible, for: resultID) }
+                        }
+                        .frame(width: 0, height: 0)
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if !usesNativeDock { floatingDock }
+                    }
+                    .id(result.id)
+            }
+        case .detail(let resultID, let wallpaper, let purity):
+            if let result = searchResult, result.id == resultID, result.isValid,
+               result.authorizationRevision == access.revision {
+                WallpaperDetailView(wallpaper: wallpaper, relatedPurity: purity) {
+                    closeSearchFromDetail(route)
+                }
+            }
+        }
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -326,18 +349,34 @@ private struct RootView: View {
     }
 
     private func closeSearchResults() {
+        animateSearchReturn { searchNavigation.requestReturn() }
+    }
+
+    private func closeSearchFromDetail(_ route: SearchResultRoute) {
+        guard showsSearch, searchNavigation.path.last == route,
+              searchResult?.authorizationRevision == access.revision else { return }
+        // A single path mutation pops both routes; the landing confirms UIKit finished.
+        animateSearchReturn { searchNavigation.requestReturnFromDetail(route) }
+    }
+
+    private func completeSearchShortcut(_ id: UUID) {
+        guard searchNavigation.shortcutReturnID == id, searchNavigation.path.isEmpty,
+              searchResult?.authorizationRevision == access.revision else { return }
+        searchReturnFinished(id, didPop: true, source: "detail-shortcut,removed=1")
+    }
+
+    private func animateSearchReturn(_ pop: () -> Void) {
         nativeSearchPresented = false
-        // Buttons and VoiceOver use the same native pop as an edge gesture.
-        // Do not release the destination while it is still on screen.
+        // Do not release the destination while its pop transition is underway.
         #if DEBUG && targetEnvironment(simulator)
         if PresentationFixture.usesNonanimatedSearchReturn {
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
-            withTransaction(transaction) { searchNavigation.requestReturn() }
+            withTransaction(transaction) { pop() }
             return
         }
         #endif
-        withAnimation(reduceMotion ? nil : .default) { searchNavigation.requestReturn() }
+        withAnimation(reduceMotion ? nil : .default) { pop() }
     }
 
     private func previewNativeSearchDock(_ visible: Bool, for id: UUID) {

@@ -82,7 +82,8 @@ private struct CollectionBrowsingBody: View {
                                          relatedPurity: selection.filters.purity,
                                          awaitingFirstPage: !feed.matches(selection),
                                          automaticPagination: isActive && session.canPrefetch,
-                                         resumesPagination: style == .search)
+                                         resumesPagination: style == .search,
+                                         searchResultID: style == .search ? session.id : nil)
                         .padding(.bottom, 24)
                 }
                 .frame(maxWidth: 1400)

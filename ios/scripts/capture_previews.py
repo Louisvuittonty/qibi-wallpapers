@@ -43,6 +43,10 @@ EVIDENCE = {
     'preview-progress': {'testHDPreviewShowsThumbnailAndDownloadPercent': (
         'preview-progress-loading', 'preview-progress-ready',
     )},
+    'search-detail-actions': {'testSearchDetailShortcutAndImageOnlyTapPreserveZoom': (
+        'search-detail-actions-visible', 'search-detail-actions-image-only',
+        'search-detail-actions-landing', 'search-detail-actions-geometry',
+    )},
     'search-edge': {'testSearchEdgeBackClearsOnlyAfterCompletedReturn': (
         'search-edge-before', 'search-edge-cancelled', 'search-edge-return-cleared',
         'search-edge-button-cleared', 'search-edge-manual-cleared', 'search-edge-transition-geometry',
@@ -155,6 +159,16 @@ def export_evidence(out, groups):
                         sample = geometry['samples']
                         if min(sample['rail'], sample['track']) < 2 or sample['gx'] <= 17 or sample['rx'] <= 3:
                             raise SystemExit('No verified intermediate track and capsule geometry')
+                    elif group == 'search-detail-actions':
+                        zoom = geometry['zoomRatios']
+                        if (abs(zoom['cover'] - zoom['imageOnlyCover']) > 0.04
+                                or zoom['visibleDoubleTap'] <= zoom['cover'] + 0.15
+                                or abs(zoom['cover'] - zoom['imageOnlyDoubleTapReset']) > 0.04
+                                or zoom['imageOnlyDoubleTap'] <= zoom['cover'] + 0.15
+                                or abs(zoom['imageOnlyDoubleTap'] - zoom['restored']) > 0.04):
+                            raise SystemExit('Missing real single-/double-tap zoom separation')
+                        if geometry['requestsBefore'] != geometry['requestsAfterOrdinaryBack']:
+                            raise SystemExit('Ordinary detail return reloaded Search results')
                     elif group == 'search-edge':
                         events = geometry['events']
                         if (geometry['source'] != 'simulator-native-transition-coordinator'
@@ -202,7 +216,7 @@ def export_evidence(out, groups):
         for source, target in copies:
             shutil.copy2(source, target)  # Byte-for-byte copies; no crop, recolor or reconstruction.
         source = ('real XCTest simulator attachments; offline synthetic SFW fixture'
-                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation', 'home-pager', 'home-motion', 'home-scroll', 'home-dark', 'home-controls', 'search-return', 'search-header', 'search-edge', 'search-lifecycle', 'related-scope')
+                  if group in ('feed-random', 'feed-return', 'home-touch', 'preview-authorization', 'random-auth', 'navigation', 'home-pager', 'home-motion', 'home-scroll', 'home-dark', 'home-controls', 'search-return', 'search-header', 'search-edge', 'search-lifecycle', 'related-scope', 'search-detail-actions')
                   else 'real XCTest attachments; public SFW; no API key or sensitive image')
         index = {'group': group, 'commit': os.environ.get('GITHUB_SHA'), 'runID': os.environ.get('GITHUB_RUN_ID'),
                  'source': source,

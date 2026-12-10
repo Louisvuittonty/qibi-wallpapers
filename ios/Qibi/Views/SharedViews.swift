@@ -128,6 +128,7 @@ struct WallpaperGrid: View {
     var showsFavoriteBadge = true
     var openWallpaper: ((Wallpaper) -> Void)? = nil
     var fixedWidth: CGFloat? = nil
+    var searchResultID: UUID? = nil
     // Standalone grids such as Favorites have no purity selector. This only
     // scopes related results; authorized originals are still shown and opened.
     var relatedPurity: PurityFilter = .sfw
@@ -196,6 +197,10 @@ struct WallpaperGrid: View {
                 // with the native paging scroll view.
                 card.onTapGesture { openWallpaper(wallpaper) }
             }
+        } else if let searchResultID {
+            let route = SearchResultRoute.detail(resultID: searchResultID, wallpaper: wallpaper, purity: relatedPurity)
+            NavigationLink(value: route) { label }
+                .buttonStyle(.plain)
         } else {
             NavigationLink { [relatedPurity] in
                 WallpaperDetailView(wallpaper: wallpaper, relatedPurity: relatedPurity)
