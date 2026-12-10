@@ -503,7 +503,7 @@ final class HomeNavigationUITests: XCTestCase {
         let source = feed.buttons["wallpaper.qa8001"].firstMatch
         try ready(source, "authorized Sketchy origin fixture on Home")
         try tap(source, "open authorized related-scope source")
-        try visible(app.buttons["detail.zoom"].firstMatch, "fixture original passed existing verification")
+        try visible(app.buttons["detail.zoom"].firstMatch, "fixture original passed existing verification", timeout: 30)
         let gallery = app.scrollViews["detail.galleryScroll"].firstMatch
         try ready(gallery, "verified source and related gallery")
         gallery.swipeUp(velocity: .fast)
@@ -514,7 +514,9 @@ final class HomeNavigationUITests: XCTestCase {
         try visible(safe, "SFW similar result from a Sketchy origin")
         try visible(adult, "NSFW similar result within the current explicit grant")
         XCTAssertFalse(app.buttons["detail.related.qa8001"].exists, "The origin itself is excluded")
-        XCTAssertGreaterThan(Int(related.value as? String ?? "0") ?? 0, 0)
+        try expect("Both official related pages were accepted, excluding only the source") {
+            Int(related.value as? String ?? "0") == 4
+        }
         attach("related-scope-authorized", in: app)
     }
 

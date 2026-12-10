@@ -32,7 +32,7 @@ jobs:
       matrix: >-
         ${{ fromJSON(github.ref == 'refs/heads/ios/reference-alignment-preview' && (
           inputs.focus == 'retained-motion' && '{"include":[{"label":"test-model","batches":"unit","job_minutes":35,"test_minutes":28},{"label":"test-home-motion","batches":"home-motion home-pager home-touch","job_minutes":45,"test_minutes":37},{"label":"test-search-return","batches":"search-return search-header","job_minutes":43,"test_minutes":35}]}'
-          || inputs.focus == 'search-related' && '{"include":[{"label":"test-search-edge","batches":"search-edge search-header search-return","job_minutes":54,"test_minutes":47},{"label":"test-related-model","batches":"related-scope unit","job_minutes":38,"test_minutes":30}]}'
+          || inputs.focus == 'search-related' && '{"include":[{"label":"test-search-edge","batches":"search-header search-edge search-return","job_minutes":54,"test_minutes":47},{"label":"test-related-model","batches":"related-scope unit","job_minutes":38,"test_minutes":30}]}'
           || inputs.focus == 'search-dock' && '{"include":[{"label":"test-search-dock","batches":"search-return search-header home-pager unit","job_minutes":54,"test_minutes":47}]}'
           || inputs.focus == 'retained-header' && '{"include":[{"label":"test-search-header","batches":"search-header","job_minutes":35,"test_minutes":28}]}'
           || inputs.focus == 'retained-tablet' && '{"include":[{"label":"test-search-tablet","batches":"search-return","family":"iPad","job_minutes":36,"test_minutes":28}]}'
