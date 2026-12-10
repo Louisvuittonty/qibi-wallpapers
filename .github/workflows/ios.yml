@@ -54,7 +54,7 @@ jobs:
     if: inputs.focus != 'device-preview'
     # build11 on Intel spent ~6m before the first test and 149s in app launch.
     # Use Apple Silicon for ALL real UI jobs, not only the old interactions job.
-    runs-on: ${{ (inputs.focus == 'search-dock' || inputs.focus == 'search-related' || inputs.focus == 'search-glass' || inputs.focus == 'search-provider' || inputs.focus == 'favorites-save') && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ (inputs.focus == 'search-dock' || inputs.focus == 'search-related' || inputs.focus == 'search-glass' || inputs.focus == 'search-provider') && 'macos-26' || 'macos-15' }}
     # Reserve time for always-upload even after a bounded simulator failure.
     timeout-minutes: ${{ matrix.job_minutes }}
     defaults:
