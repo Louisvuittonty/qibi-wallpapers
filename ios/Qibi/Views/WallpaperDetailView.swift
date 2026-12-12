@@ -109,15 +109,15 @@ struct WallpaperDetailView: View {
                 background.ignoresSafeArea()
                 if canDisplay {
                     gallery(layout)
-                    if !imageOnly && scrollOffset < 108 {
-                        photoControls
-                            .padding(.horizontal, WallpaperPreviewChrome.inset)
-                            .padding(.bottom, layout.railInset)
-                            .frame(maxHeight: .infinity, alignment: .bottom)
-                            .opacity(1 - Double(min(108, max(0, scrollOffset))) / 108)
-                            .allowsHitTesting(scrollOffset < 24)
-                            .accessibilityHidden(scrollOffset >= 24 || panel != nil)
-                    }
+                    // Always mounted: the rails animate outward on image-only
+                    // instead of being removed and re-inserted in one frame.
+                    photoControls
+                        .padding(.horizontal, WallpaperPreviewChrome.inset)
+                        .padding(.bottom, layout.railInset)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .opacity(imageOnly ? 0 : 1 - Double(min(108, max(0, scrollOffset))) / 108)
+                        .allowsHitTesting(!imageOnly && scrollOffset < 24)
+                        .accessibilityHidden(imageOnly || scrollOffset >= 24 || panel != nil)
                 } else if locallyBlocked {
                     ContentUnavailableView("这张壁纸已在本机屏蔽", systemImage: "eye.slash",
                                            description: Text("可在「收藏」左上角的本机说明中恢复。"))
@@ -137,19 +137,22 @@ struct WallpaperDetailView: View {
                         .onTapGesture { closePanel() }
                         .accessibilityHidden(true)
                 }
-                if !imageOnly {
-                    header
-                        .background {
-                            GeometryReader { chrome in
-                                Color.clear.onChange(of: chrome.size.height, initial: true) { _, height in
-                                    if height > 0 { headerHeight = height }
-                                }
+                header
+                    .background {
+                        GeometryReader { chrome in
+                            Color.clear.onChange(of: chrome.size.height, initial: true) { _, height in
+                                if height > 0 { headerHeight = height }
                             }
                         }
-                        .padding(.horizontal, WallpaperPreviewChrome.inset)
-                        .padding(.top, WallpaperPreviewChrome.headerInset)
-                        .transition(.opacity)
-                }
+                    }
+                    .padding(.horizontal, WallpaperPreviewChrome.inset)
+                    .padding(.top, WallpaperPreviewChrome.headerInset)
+                    // The header leaves upward and returns from above, matching
+                    // the reference instead of blinking out of existence.
+                    .offset(y: imageOnly ? -WallpaperPreviewChrome.headerExitOffset : 0)
+                    .opacity(imageOnly ? 0 : 1)
+                    .allowsHitTesting(!imageOnly)
+                    .accessibilityHidden(imageOnly)
                 if canDisplay, let panel { floatingPanel(panel, layout: layout) }
             }
         }
@@ -335,7 +338,9 @@ struct WallpaperDetailView: View {
     private func toggleImageOnly() {
         guard returnToSearch != nil, canDisplay, panel == nil, previewReady,
               imageOnly || abs(scrollOffset) < 24 else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+        // Rails and header travel outward while fading (reference: ~0.15s),
+        // rather than the whole overlay disappearing in a single frame.
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             imageOnly.toggle()
         }
     }
@@ -656,41 +661,55 @@ struct WallpaperDetailView: View {
     private var photoControls: some View {
         ZStack(alignment: .bottom) {
             HStack(alignment: .bottom) {
-                if previewReady {
-                    VStack(spacing: 0) {
-                        Button { togglePanel(.crop) } label: { WallpaperPreviewChrome.icon("crop") }
-                            .accessibilityLabel("裁剪预览")
-                            .accessibilityIdentifier("detail.crop")
-                        Button { framingRequest &+= 1 } label: {
-                            WallpaperPreviewChrome.icon("arrow.up.left.and.arrow.down.right")
-                        }
-                        .accessibilityLabel("切换预览构图")
-                        .accessibilityHint("在完整画面与全幅预览之间切换")
-                        .accessibilityIdentifier("detail.zoom")
-                        Button { mirrored.toggle() } label: {
-                            WallpaperPreviewChrome.icon("arrow.left.and.right")
-                                .foregroundStyle(mirrored ? accent : .white)
-                        }
-                        .accessibilityLabel("水平翻转预览")
-                        .accessibilityAddTraits(mirrored ? .isSelected : [])
-                        .accessibilityIdentifier("detail.flip")
-                    }
-                    .buttonStyle(.plain)
-                    .wallpaperPreviewGlass(interactive: true)
-                }
+                leftRail
+                    // Slide each rail toward its own screen edge while fading,
+                    // instead of removing the whole overlay in one frame.
+                    .offset(x: imageOnly ? -WallpaperPreviewChrome.exitOffset : 0)
+                    .opacity(imageOnly ? 0 : 1)
                 Spacer(minLength: 0)
-                VStack(spacing: 4) {
-                    if previewReady {
-                        Button { togglePanel(.tools) } label: { WallpaperPreviewChrome.icon("slider.horizontal.3") }
-                            .buttonStyle(.plain)
-                            .wallpaperPreviewGlass(interactive: true)
-                            .accessibilityLabel("预览工具")
-                            .accessibilityIdentifier("detail.tools")
-                    }
-                    actionBar
-                }
+                rightRail
+                    .offset(x: imageOnly ? WallpaperPreviewChrome.exitOffset : 0)
+                    .opacity(imageOnly ? 0 : 1)
             }
             actionFeedback
+        }
+    }
+
+    @ViewBuilder private var leftRail: some View {
+        if previewReady {
+            VStack(spacing: 0) {
+                Button { togglePanel(.crop) } label: { WallpaperPreviewChrome.icon("crop") }
+                    .accessibilityLabel("裁剪预览")
+                    .accessibilityIdentifier("detail.crop")
+                Button { framingRequest &+= 1 } label: {
+                    WallpaperPreviewChrome.icon("arrow.up.left.and.arrow.down.right")
+                }
+                .accessibilityLabel("切换预览构图")
+                .accessibilityHint("在完整画面与全幅预览之间切换")
+                .accessibilityIdentifier("detail.zoom")
+                Button { mirrored.toggle() } label: {
+                    WallpaperPreviewChrome.icon("arrow.left.and.right")
+                        .foregroundStyle(mirrored ? accent : .white)
+                }
+                .accessibilityLabel("水平翻转预览")
+                .accessibilityAddTraits(mirrored ? .isSelected : [])
+                .accessibilityIdentifier("detail.flip")
+            }
+            .buttonStyle(.plain)
+            .wallpaperPreviewGlass(interactive: true)
+        }
+    }
+
+    @ViewBuilder private var rightRail: some View {
+        VStack(spacing: 4) {
+            if previewReady {
+                Button { togglePanel(.tools) } label: { WallpaperPreviewChrome.icon("slider.horizontal.3") }
+                    .buttonStyle(.plain)
+                    .wallpaperPreviewGlass(interactive: true)
+                    .accessibilityLabel("预览工具")
+                    .accessibilityIdentifier("detail.tools")
+            }
+            actionBar
         }
     }
 
@@ -1138,6 +1157,11 @@ private enum WallpaperPreviewChrome {
     static let headerInset: CGFloat = 4
     static let target: CGFloat = 44
     static let railCellHeight: CGFloat = 44
+    /// Side rails travel this far outward while fading on image-only, so the
+    /// buttons leave toward their own edge instead of collapsing in place.
+    static let exitOffset: CGFloat = 28
+    /// The header leaves upward along with the rails.
+    static let headerExitOffset: CGFloat = 44
 
     @MainActor static func icon(_ symbol: String, width: CGFloat = target, height: CGFloat = target) -> some View {
         Image(systemName: symbol)

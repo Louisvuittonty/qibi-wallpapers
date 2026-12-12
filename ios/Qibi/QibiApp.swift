@@ -349,14 +349,25 @@ private struct RootView: View {
     }
 
     private func closeSearchResults() {
+        mountLandingDockForReturn()
         animateSearchReturn { searchNavigation.requestReturn() }
     }
 
     private func closeSearchFromDetail(_ route: SearchResultRoute) {
         guard showsSearch, searchNavigation.path.last == route,
               searchResult?.authorizationRevision == access.revision else { return }
+        mountLandingDockForReturn()
         // A single path mutation pops both routes; the landing confirms UIKit finished.
         animateSearchReturn { searchNavigation.requestReturnFromDetail(route) }
+    }
+
+    /// Re-mount the landing's provider before the pop animates, so the dock is
+    /// already laid out when the landing slides back in. Without this the field
+    /// is only created after the transition completes, which reads as a snap.
+    private func mountLandingDockForReturn() {
+        guard #available(iOS 26.0, *), showsSearch, let id = searchResult?.id,
+              searchResult?.authorizationRevision == access.revision else { return }
+        nativeInteractiveReturnID = id
     }
 
     private func completeSearchShortcut(_ id: UUID) {
