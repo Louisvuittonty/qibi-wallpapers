@@ -212,31 +212,11 @@ struct WallpaperDetailView: View {
     }
 
     private func gallery(_ layout: WallpaperPreviewLayout) -> some View {
-        let progress = imageOnly ? 0 : min(1, max(0, scrollOffset) / max(100, layout.travel * 0.55))
+        let progress: CGFloat = imageOnly ? 0 : min(1, max(0, scrollOffset) / max(100, layout.travel * 0.55))
         return ScrollViewReader { reader in
-            ScrollView {
+            ScrollView(.vertical, showsIndicators: false) {
                 ZStack(alignment: .top) {
-                    ZoomableImageView(url: current.path, thumbnailURL: current.thumbs.large,
-                                      fallbackThumbnailURL: current.thumbs.small, framingRequest: framingRequest,
-                                      cropRatio: crop.ratio(for: layout.size), mirrored: mirrored,
-                                      givesVerticalSwipesToShelf: !imageOnly,
-                                      imageBlurRadius: reduceTransparency ? 0 : progress * 19,
-                                      showsStatus: !imageOnly && scrollOffset < 24 && panel == nil,
-                                      onSingleTap: returnToSearch == nil ? nil : toggleImageOnly) { previewReady = $0 }
-                        .id(current.path)
-                        .overlay {
-                            Color.black.opacity(previewDim)
-                                .allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                        .frame(width: layout.size.width, height: layout.size.height)
-                        .overlay {
-                            // Preserve the wallpaper's colors behind the results, with contrast for small text.
-                            Color.black.opacity(Double(progress) * (reduceTransparency ? 0.82 : 0.16))
-                                .allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                        .offset(y: scrollOffset)
-                        .allowsHitTesting(progress < 0.5 && panel == nil)
-                        .accessibilityHidden(progress >= 0.5 || panel != nil)
+                    galleryPhoto(layout, progress: progress)
 
                     VStack(spacing: 0) {
                         Color.clear.frame(height: 1).id(ScrollAnchor.photo).allowsHitTesting(false)
@@ -286,6 +266,31 @@ struct WallpaperDetailView: View {
             }
         }
         .ignoresSafeArea(.container, edges: [.top, .bottom])
+    }
+
+    private func galleryPhoto(_ layout: WallpaperPreviewLayout, progress: CGFloat) -> some View {
+        let onTap: (() -> Void)? = returnToSearch == nil ? nil : { toggleImageOnly() }
+        return ZoomableImageView(url: current.path, thumbnailURL: current.thumbs.large,
+                                 fallbackThumbnailURL: current.thumbs.small, framingRequest: framingRequest,
+                                 cropRatio: crop.ratio(for: layout.size), mirrored: mirrored,
+                                 givesVerticalSwipesToShelf: !imageOnly,
+                                 imageBlurRadius: reduceTransparency ? 0 : progress * 19,
+                                 showsStatus: !imageOnly && scrollOffset < 24 && panel == nil,
+                                 onSingleTap: onTap, onImageReady: { previewReady = $0 })
+            .id(current.path)
+            .overlay {
+                Color.black.opacity(previewDim)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .frame(width: layout.size.width, height: layout.size.height)
+            .overlay {
+                // Keep the wallpaper's colors behind results and preserve text contrast.
+                Color.black.opacity(Double(progress) * (reduceTransparency ? 0.82 : 0.16))
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .offset(y: scrollOffset)
+            .allowsHitTesting(progress < 0.5 && panel == nil)
+            .accessibilityHidden(progress >= 0.5 || panel != nil)
     }
 
     private func relatedHandle(_ action: @escaping () -> Void) -> some View {
