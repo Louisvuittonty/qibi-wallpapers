@@ -702,6 +702,9 @@ struct WallpaperDetailView: View {
             }
             .buttonStyle(.plain)
             .wallpaperPreviewGlass(interactive: true)
+            // Hide the whole rail here: its children form their own AX
+            // containers, so an ancestor-only flag would not suppress them.
+            .accessibilityHidden(imageOnly)
         }
     }
 
@@ -716,6 +719,7 @@ struct WallpaperDetailView: View {
             }
             actionBar
         }
+        .accessibilityHidden(imageOnly)
     }
 
     @ViewBuilder private var detailStatus: some View {
