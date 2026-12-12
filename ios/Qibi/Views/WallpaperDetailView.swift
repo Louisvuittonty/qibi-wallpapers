@@ -148,8 +148,12 @@ struct WallpaperDetailView: View {
                         }
                         .padding(.horizontal, WallpaperPreviewChrome.inset)
                         .padding(.top, WallpaperPreviewChrome.headerInset)
-                        // Leave upward with a fade instead of blinking out.
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        // Only the removal animates: inserting with an offset
+                        // transition can leave the header stuck offscreen when
+                        // the detail is pushed without its own animation.
+                        .transition(.asymmetric(
+                            insertion: .opacity,
+                            removal: .move(edge: .top).combined(with: .opacity)))
                 }
                 if canDisplay, let panel { floatingPanel(panel, layout: layout) }
             }
@@ -666,14 +670,18 @@ struct WallpaperDetailView: View {
             HStack(alignment: .bottom) {
                 if !imageOnly {
                     leftRail
-                        // Each rail leaves toward its own screen edge with a
-                        // fade, matching the reference instead of vanishing.
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                        // Removal slides toward the rail's own edge; insertion
+                        // stays in place so the layout never starts offset.
+                        .transition(.asymmetric(
+                            insertion: .opacity,
+                            removal: .move(edge: .leading).combined(with: .opacity)))
                 }
                 Spacer(minLength: 0)
                 if !imageOnly {
                     rightRail
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .transition(.asymmetric(
+                            insertion: .opacity,
+                            removal: .move(edge: .trailing).combined(with: .opacity)))
                 }
             }
             actionFeedback
