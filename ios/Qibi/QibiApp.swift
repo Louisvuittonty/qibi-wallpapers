@@ -357,14 +357,8 @@ private struct RootView: View {
         guard showsSearch, searchNavigation.path.last == route,
               searchResult?.authorizationRevision == access.revision else { return }
         mountLandingDockForReturn()
-        // The interactive edge swipe mounts the dock and only pops on the next
-        // main-queue turn, so SwiftUI commits the landing's provider first.
-        // A programmatic shortcut must do the same, otherwise the pop and the
-        // provider install land in one transaction and the dock never adopts.
-        DispatchQueue.main.async {
-            guard showsSearch, searchNavigation.path.last == route else { return }
-            animateSearchReturn { searchNavigation.requestReturnFromDetail(route) }
-        }
+        // A single path mutation pops both routes; the landing confirms UIKit finished.
+        animateSearchReturn { searchNavigation.requestReturnFromDetail(route) }
     }
 
     /// Re-mount the landing's provider before the pop animates, so the dock is
